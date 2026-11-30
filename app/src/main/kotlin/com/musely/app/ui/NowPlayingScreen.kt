@@ -1,9 +1,14 @@
 package com.musely.app.ui
 
+import androidx.activity.compose.BackHandler
+import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -30,10 +35,12 @@ import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -53,6 +60,8 @@ import com.musely.app.MainViewModel
 import com.musely.app.PlaybackState
 import com.musely.app.R
 import com.musely.app.Song
+import com.musely.app.VideoPlaybackMode
+import com.musely.app.shouldExitFullscreen
 import com.musely.app.ui.theme.LocalSpotlight
 
 private const val PAUSED_ART_SCALE = 0.88f
@@ -65,6 +74,33 @@ fun NowPlayingScreen(vm: MainViewModel, songActions: SongActionsUi, onClose: () 
     val isStarred = song.id in starredIds
     val colors = MaterialTheme.colorScheme
     val spotlight = LocalSpotlight.current
+    var isFullscreen by rememberSaveable { mutableStateOf(false) }
+
+    val showInlineVideo = song.isVideo && state.videoMode == VideoPlaybackMode.Video
+
+    LaunchedEffect(isFullscreen, song.isVideo, state.videoMode) {
+        if (shouldExitFullscreen(isFullscreen, song.isVideo, state.videoMode)) {
+            isFullscreen = false
+        }
+    }
+
+    // Pressing Back in fullscreen returns to portrait Now Playing rather than closing the player.
+    BackHandler(enabled = isFullscreen) { isFullscreen = false }
+
+    if (isFullscreen && showInlineVideo) {
+        FullscreenVideoPlayer(
+            vm = vm,
+            state = state,
+            song = song,
+            onExitFullscreen = { isFullscreen = false },
+            onSwitchToAudioOnly = {
+                isFullscreen = false
+                vm.setVideoMode(VideoPlaybackMode.AudioOnly)
+            },
+        )
+        return
+    }
+
     // The cover breathes: full size while playing, settles back when paused.
     val artScale by animateFloatAsState(
         if (state.isPlaying) 1f else PAUSED_ART_SCALE,
@@ -85,19 +121,42 @@ fun NowPlayingScreen(vm: MainViewModel, songActions: SongActionsUi, onClose: () 
             Modifier.fillMaxSize().safeDrawingPadding().padding(horizontal = 24.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
         ) {
-            TopBar(song.album, song.isVideo, onClose)
+            TopBar(
+                album = song.album,
+                isVideo = song.isVideo,
+                videoMode = state.videoMode,
+                onSelectVideoMode = vm::setVideoMode,
+                onClose = onClose,
+            )
             Box(Modifier.weight(1f).fillMaxWidth().padding(vertical = 20.dp), contentAlignment = Alignment.Center) {
-                AlbumArt(
-                    song.albumId,
-                    Modifier
-                        .aspectRatio(1f)
-                        .graphicsLayer { scaleX = artScale; scaleY = artScale }
-                        .shadow(32.dp, artShape, ambientColor = colors.primary, spotColor = colors.primary),
-                    songId = song.id,
-                    large = true,
-                    corner = 28.dp,
-                    isVideo = song.isVideo,
-                )
+                AnimatedContent(
+                    targetState = showInlineVideo,
+                    transitionSpec = { fadeIn() togetherWith fadeOut() },
+                    label = "nowPlayingMedia",
+                ) { videoVisible ->
+                    if (videoVisible) {
+                        InlineVideoViewport(
+                            vm = vm,
+                            state = state,
+                            song = song,
+                            onEnterFullscreen = { isFullscreen = true },
+                        )
+                    } else {
+                        Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                            AlbumArt(
+                                song.albumId,
+                                Modifier
+                                    .aspectRatio(1f)
+                                    .graphicsLayer { scaleX = artScale; scaleY = artScale }
+                                    .shadow(32.dp, artShape, ambientColor = colors.primary, spotColor = colors.primary),
+                                songId = song.id,
+                                large = true,
+                                corner = 28.dp,
+                                isVideo = song.isVideo,
+                            )
+                        }
+                    }
+                }
             }
             Row(
                 Modifier.fillMaxWidth(),
@@ -109,15 +168,21 @@ fun NowPlayingScreen(vm: MainViewModel, songActions: SongActionsUi, onClose: () 
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         if (song.isVideo) {
                             Icon(
-                                painterResource(R.drawable.ic_video),
-                                contentDescription = "Video audio",
+                                painterResource(
+                                    if (state.videoMode == VideoPlaybackMode.AudioOnly) R.drawable.ic_headphones else R.drawable.ic_video,
+                                ),
+                                contentDescription = if (state.videoMode == VideoPlaybackMode.AudioOnly) "Audio only" else "Video",
                                 modifier = Modifier.size(16.dp),
                                 tint = colors.primary,
                             )
                             Spacer(Modifier.width(6.dp))
                         }
                         Text(
-                            song.artist,
+                            if (song.isVideo && state.videoMode == VideoPlaybackMode.AudioOnly) {
+                                "${song.artist} · Audio only"
+                            } else {
+                                song.artist
+                            },
                             style = MaterialTheme.typography.bodyLarge,
                             color = colors.onSurfaceVariant,
                             maxLines = 1,
@@ -160,17 +225,29 @@ fun NowPlayingScreen(vm: MainViewModel, songActions: SongActionsUi, onClose: () 
 }
 
 @Composable
-private fun TopBar(album: String, isVideo: Boolean, onClose: () -> Unit) {
+private fun TopBar(
+    album: String,
+    isVideo: Boolean,
+    videoMode: VideoPlaybackMode,
+    onSelectVideoMode: (VideoPlaybackMode) -> Unit,
+    onClose: () -> Unit,
+) {
     Row(Modifier.fillMaxWidth().padding(top = 4.dp), verticalAlignment = Alignment.CenterVertically) {
         IconButton(onClick = onClose) { Icon(painterResource(R.drawable.ic_down), "Close player") }
-        Column(Modifier.weight(1f), horizontalAlignment = Alignment.CenterHorizontally) {
-            Text(
-                if (isVideo) "PLAYING VIDEO AUDIO" else "NOW PLAYING",
-                style = MaterialTheme.typography.labelSmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                letterSpacing = 2.sp,
-            )
-            Text(album, style = MaterialTheme.typography.labelLarge, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        Box(Modifier.weight(1f), contentAlignment = Alignment.Center) {
+            if (isVideo) {
+                VideoModeSwitch(mode = videoMode, onSelect = onSelectVideoMode)
+            } else {
+                Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                    Text(
+                        "NOW PLAYING",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        letterSpacing = 2.sp,
+                    )
+                    Text(album, style = MaterialTheme.typography.labelLarge, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                }
+            }
         }
         Spacer(Modifier.width(48.dp))
     }

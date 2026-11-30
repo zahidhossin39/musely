@@ -7,6 +7,7 @@ import android.database.ContentObserver
 import android.os.Handler
 import android.os.Looper
 import android.provider.MediaStore
+import android.view.TextureView
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
@@ -16,11 +17,13 @@ import androidx.media3.common.MediaMetadata
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
 import androidx.media3.common.Tracks
+import androidx.media3.common.VideoSize
 import androidx.media3.session.MediaController
 import androidx.media3.session.SessionToken
 import com.google.common.util.concurrent.ListenableFuture
 import com.musely.app.download.DownloadCenter
 import com.musely.app.download.DownloadEvent
+import java.lang.ref.WeakReference
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
@@ -45,6 +48,10 @@ data class PlaybackState(
     val durationMs: Long = 0,
     /** The song that plays after the current one, if the queue has one. */
     val nextSong: Song? = null,
+    val videoMode: VideoPlaybackMode = VideoPlaybackMode.Video,
+    val videoDimensions: VideoDimensions = VideoDimensions(),
+    val videoFrameRendered: Boolean = false,
+    val isRenderingVideo: Boolean = false,
 )
 
 private const val UPDATER_PREFS_NAME = "musely_updater_prefs"
@@ -164,6 +171,9 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     private val _playbackMessages = MutableSharedFlow<String>(extraBufferCapacity = 4)
     val playbackMessages: SharedFlow<String> = _playbackMessages
 
+    private val _openPlayerEvents = MutableSharedFlow<Unit>(extraBufferCapacity = 4)
+    val openPlayerEvents: SharedFlow<Unit> = _openPlayerEvents
+
     val installedVersion: String = getAppVersion(app)
     private val _updateStatus = MutableStateFlow<UpdateStatus>(UpdateStatus.Idle)
     val updateStatus: StateFlow<UpdateStatus> = _updateStatus
@@ -176,6 +186,12 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     private val controllerFuture: ListenableFuture<MediaController>
     private var loadJob: Job? = null
     private var lastWarnedMediaId: String? = null
+    private var videoMode: VideoPlaybackMode = VideoPlaybackMode.Video
+    private var isPlayerVisible: Boolean = false
+    private var isAppInForeground: Boolean = true
+    private var videoDimensions: VideoDimensions = VideoDimensions()
+    private var videoFrameRendered: Boolean = false
+    private var attachedTextureView: WeakReference<TextureView>? = null
 
     internal object PlaybackMessages {
         fun videoTrackAudioWarning(
@@ -183,18 +199,19 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             hasGroups: Boolean,
             hasAudioGroup: Boolean,
             hasSupportedAudio: Boolean,
+            audioOnly: Boolean = true,
         ): String? {
             if (song == null || !song.isVideo || !hasGroups) return null
             return when {
-                !hasAudioGroup -> "\"${song.title}\" has no audio track"
+                !hasAudioGroup -> if (audioOnly) "\"${song.title}\" has no audio track" else null
                 !hasSupportedAudio -> "Audio format in \"${song.title}\" is not supported"
                 else -> null
             }
         }
 
-        fun playbackErrorMessage(song: Song?): String = when {
+        fun playbackErrorMessage(song: Song?, videoMode: Boolean = false): String = when {
             song == null -> "Unable to play this track"
-            song.isVideo -> "Unable to play audio from \"${song.title}\""
+            song.isVideo && !videoMode -> "Unable to play audio from \"${song.title}\""
             else -> "Unable to play \"${song.title}\""
         }
     }
@@ -209,33 +226,66 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             if (mediaItem?.mediaId != lastWarnedMediaId) {
                 lastWarnedMediaId = null
             }
+            videoFrameRendered = false
+            videoDimensions = VideoDimensions()
+            applyVideoRenderingState()
             syncPlayback()
         }
 
+        override fun onVideoSizeChanged(videoSize: VideoSize) {
+            videoDimensions = if (videoSize.width > 0 && videoSize.height > 0) {
+                VideoDimensions(
+                    width = videoSize.width,
+                    height = videoSize.height,
+                    pixelWidthHeightRatio = videoSize.pixelWidthHeightRatio,
+                )
+            } else {
+                VideoDimensions()
+            }
+            syncPlayback()
+        }
+
+        override fun onRenderedFirstFrame() {
+            if (!videoFrameRendered) {
+                videoFrameRendered = true
+                syncPlayback()
+            }
+        }
+
         override fun onTracksChanged(tracks: Tracks) {
-            val c = controller ?: return
-            val currentItem = c.currentMediaItem ?: return
-            if (currentItem.mediaId != lastWarnedMediaId) {
-                lastWarnedMediaId = null
-            }
-            val song = songFor(currentItem) ?: return
-            val audioGroups = tracks.groups.filter { it.type == C.TRACK_TYPE_AUDIO }
-            val message = PlaybackMessages.videoTrackAudioWarning(
-                song = song,
-                hasGroups = tracks.groups.isNotEmpty(),
-                hasAudioGroup = audioGroups.isNotEmpty(),
-                hasSupportedAudio = audioGroups.any { it.isSupported },
-            )
-            if (message != null && lastWarnedMediaId != currentItem.mediaId) {
-                lastWarnedMediaId = currentItem.mediaId
-                _playbackMessages.tryEmit(message)
-            }
+            checkVideoTrackAudioWarning(tracks)
         }
 
         override fun onPlayerError(error: PlaybackException) {
             val song = controller?.currentMediaItem?.let(::songFor)
-            _playbackMessages.tryEmit(PlaybackMessages.playbackErrorMessage(song))
+            _playbackMessages.tryEmit(
+                PlaybackMessages.playbackErrorMessage(
+                    song = song,
+                    videoMode = videoMode == VideoPlaybackMode.Video,
+                ),
+            )
             syncPlayback()
+        }
+    }
+
+    private fun checkVideoTrackAudioWarning(tracks: Tracks) {
+        val c = controller ?: return
+        val currentItem = c.currentMediaItem ?: return
+        if (currentItem.mediaId != lastWarnedMediaId) {
+            lastWarnedMediaId = null
+        }
+        val song = songFor(currentItem) ?: return
+        val audioGroups = tracks.groups.filter { it.type == C.TRACK_TYPE_AUDIO }
+        val message = PlaybackMessages.videoTrackAudioWarning(
+            song = song,
+            hasGroups = tracks.groups.isNotEmpty(),
+            hasAudioGroup = audioGroups.isNotEmpty(),
+            hasSupportedAudio = audioGroups.any { it.isSupported },
+            audioOnly = videoMode == VideoPlaybackMode.AudioOnly,
+        )
+        if (message != null && lastWarnedMediaId != currentItem.mediaId) {
+            lastWarnedMediaId = currentItem.mediaId
+            _playbackMessages.tryEmit(message)
         }
     }
 
@@ -249,7 +299,18 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         controllerFuture = MediaController.Builder(app, token).buildAsync()
         controllerFuture.addListener({
             controller = runCatching { controllerFuture.get() }.getOrNull()
-            controller?.addListener(playerListener)
+            controller?.let { c ->
+                c.addListener(playerListener)
+                val size = c.videoSize
+                if (size.width > 0 && size.height > 0) {
+                    videoDimensions = VideoDimensions(
+                        width = size.width,
+                        height = size.height,
+                        pixelWidthHeightRatio = size.pixelWidthHeightRatio,
+                    )
+                }
+            }
+            applyVideoRenderingState()
             syncPlayback()
         }, ContextCompat.getMainExecutor(app))
         app.contentResolver.registerContentObserver(
@@ -309,6 +370,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             _allVideos.value = videoList
             refreshUserState()
             _loaded.value = true
+            applyVideoRenderingState()
             syncPlayback()
         }
     }
@@ -466,15 +528,95 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
 
     private fun syncPlayback() {
         val c = controller ?: return
+        val currentSong = c.currentMediaItem?.let(::songFor)
         val nextIndex = c.nextMediaItemIndex
+        val renderingVideo = shouldRenderVideo(
+            isVideoTrack = currentSong?.isVideo == true,
+            mode = videoMode,
+            isPlayerVisible = isPlayerVisible,
+            isAppInForeground = isAppInForeground,
+        )
         _playback.value = PlaybackState(
-            song = c.currentMediaItem?.let(::songFor),
+            song = currentSong,
             isPlaying = c.isPlaying,
             shuffle = c.shuffleModeEnabled,
             repeatMode = c.repeatMode,
             durationMs = c.duration.coerceAtLeast(0),
             nextSong = if (nextIndex == C.INDEX_UNSET) null else songFor(c.getMediaItemAt(nextIndex)),
+            videoMode = videoMode,
+            videoDimensions = videoDimensions,
+            videoFrameRendered = videoFrameRendered && renderingVideo,
+            isRenderingVideo = renderingVideo,
         )
+    }
+
+    private fun isVideoRenderingDesired(): Boolean {
+        val currentSong = controller?.currentMediaItem?.let(::songFor)
+        return shouldRenderVideo(
+            isVideoTrack = currentSong?.isVideo == true,
+            mode = videoMode,
+            isPlayerVisible = isPlayerVisible,
+            isAppInForeground = isAppInForeground,
+        )
+    }
+
+    private fun applyVideoRenderingState() {
+        val c = controller ?: return
+        val renderVideo = isVideoRenderingDesired()
+        val params = c.trackSelectionParameters
+        val currentlyDisabled = C.TRACK_TYPE_VIDEO in params.disabledTrackTypes
+        if (currentlyDisabled == renderVideo) {
+            c.trackSelectionParameters = params.buildUpon()
+                .setTrackTypeDisabled(C.TRACK_TYPE_VIDEO, !renderVideo)
+                .build()
+        }
+        if (renderVideo) {
+            attachedTextureView?.get()?.let { c.setVideoTextureView(it) }
+        } else {
+            videoFrameRendered = false
+            c.clearVideoSurface()
+        }
+    }
+
+    fun setVideoMode(mode: VideoPlaybackMode) {
+        if (videoMode == mode) return
+        videoMode = mode
+        if (mode == VideoPlaybackMode.AudioOnly) {
+            videoFrameRendered = false
+            controller?.currentTracks?.let(::checkVideoTrackAudioWarning)
+        }
+        applyVideoRenderingState()
+        syncPlayback()
+    }
+
+    fun setPlayerVisible(visible: Boolean) {
+        if (isPlayerVisible == visible) return
+        isPlayerVisible = visible
+        applyVideoRenderingState()
+        syncPlayback()
+    }
+
+    fun setAppInForeground(inForeground: Boolean) {
+        if (isAppInForeground == inForeground) return
+        isAppInForeground = inForeground
+        applyVideoRenderingState()
+        syncPlayback()
+    }
+
+    fun attachVideoTextureView(textureView: TextureView) {
+        attachedTextureView = WeakReference(textureView)
+        if (isVideoRenderingDesired()) {
+            applyVideoRenderingState()
+            syncPlayback()
+        }
+    }
+
+    fun detachVideoTextureView(textureView: TextureView) {
+        if (attachedTextureView?.get() === textureView) {
+            attachedTextureView = null
+            controller?.clearVideoTextureView(textureView)
+            videoFrameRendered = false
+        }
     }
 
     private fun songFor(item: MediaItem): Song? = item.mediaId.toLongOrNull()?.let { songsById[it] }
@@ -483,10 +625,19 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     fun play(queue: List<Song>, index: Int) {
         if (queue.isEmpty() || index !in queue.indices) return
         val c = controller ?: return
+        val target = queue[index]
         lastWarnedMediaId = null
+        if (target.isVideo) {
+            videoMode = VideoPlaybackMode.Video
+            videoFrameRendered = false
+            videoDimensions = VideoDimensions()
+            _openPlayerEvents.tryEmit(Unit)
+        }
         c.setMediaItems(queue.map { it.toMediaItem() }, index, 0L)
+        applyVideoRenderingState()
         c.prepare()
         c.play()
+        syncPlayback()
     }
 
     /** Plays [queue] in order from the top, turning shuffle off. */
@@ -530,6 +681,12 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
 
     fun seekTo(positionMs: Long) { controller?.seekTo(positionMs) }
 
+    fun seekBy(deltaMs: Long) {
+        val c = controller ?: return
+        val duration = c.duration.coerceAtLeast(0L)
+        c.seekTo(clampedSeekPosition(c.currentPosition, deltaMs, duration))
+    }
+
     fun positionMs(): Long = controller?.currentPosition ?: 0
 
     fun toggleShuffle() {
@@ -548,6 +705,9 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
 
     override fun onCleared() {
         getApplication<Application>().contentResolver.unregisterContentObserver(observer)
+        isPlayerVisible = false
+        attachedTextureView = null
+        applyVideoRenderingState()
         controller?.removeListener(playerListener)
         MediaController.releaseFuture(controllerFuture)
     }

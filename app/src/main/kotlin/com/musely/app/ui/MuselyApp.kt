@@ -134,8 +134,11 @@ fun MuselyApp(vm: MainViewModel = viewModel()) {
     }
     DisposableEffect(lifecycleOwner, vm) {
         val observer = LifecycleEventObserver { _, event ->
-            if (event == Lifecycle.Event.ON_RESUME) {
-                vm.checkForUpdatesOnResume()
+            when (event) {
+                Lifecycle.Event.ON_START -> vm.setAppInForeground(true)
+                Lifecycle.Event.ON_RESUME -> vm.checkForUpdatesOnResume()
+                Lifecycle.Event.ON_STOP -> vm.setAppInForeground(false)
+                else -> Unit
             }
         }
         lifecycleOwner.lifecycle.addObserver(observer)
@@ -225,6 +228,20 @@ private fun Player(
         vm.playbackMessages.collect { message ->
             showMessage(message, null, null)
         }
+    }
+
+    // Starting a video opens Now Playing automatically so playback begins in Video mode.
+    LaunchedEffect(vm) {
+        vm.openPlayerEvents.collect {
+            showPlayer = true
+        }
+    }
+
+    LaunchedEffect(hasSong, showPlayer) {
+        vm.setPlayerVisible(hasSong && showPlayer)
+    }
+    DisposableEffect(vm) {
+        onDispose { vm.setPlayerVisible(false) }
     }
 
     // Post-download follow-up: offer the actions sheet for single downloads, a summary for batches.

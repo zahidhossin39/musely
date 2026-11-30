@@ -7,6 +7,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [4.0.0] - 2026-12-01
+
+### Added
+- **In-app video player** inside `NowPlayingScreen` (`VideoPlayerComponents`, `VideoPlayback`): tapping a local video opens Now Playing directly in **Video** mode with aspect-ratio-fitted inline playback, smooth poster-to-frame crossfade, tap overlay controls, and double-tap ±10s seeking
+- **Video / Audio-only toggle**: pill-shaped Material 3 switch (`VideoModeSwitch`) in the Now Playing top bar so any video can be switched seamlessly between watching video and listening to audio only without interrupting playback
+- **Fullscreen landscape mode** (`FullscreenVideoPlayer`): immersive landscape video playback with hidden system bars, auto-hiding transport & scrubber controls, ±10s skip controls, an inline **Audio only** switch, and clean orientation/bar restoration on exit or back press
+- **Battery-saving background audio**: leaving the app, locking the screen, minimizing to the Mini Player, or switching to Audio-only disables Media3's video track (`C.TRACK_TYPE_VIDEO`) and clears the surface so audio continues uninterrupted in the background without decoding video off-screen
+- Unit tests (`VideoPlaybackTest`) covering video rendering gating, wake-lock rules, fullscreen exit conditions, aspect-ratio clamping, bounded seeking, and video/audio playback messages
+
+### Changed
+- Enabled Media3 video + audio decoding with decoder fallback (`DefaultRenderersFactory`) in `PlaybackService` while keeping video decoding disabled by default until a foreground video viewport is visible
+- Added `orientation|screenSize|screenLayout|smallestScreenSize|keyboardHidden` `configChanges` handling to `MainActivity` so toggling fullscreen landscape never recreates the activity or drops frames
+- Updated `MiniPlayer` and `LibraryScreen` video badges and copy to reflect both watching videos and listening in Audio-only mode
+- Bumped default `versionCode` to `7` and `versionName` to `4.0.0` in `app/build.gradle.kts`
+
 ## [3.5.0] - 2026-11-26
 
 ### Added
@@ -101,7 +116,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Initial Android project skeleton (originally named Waveloop, `com.waveloop.player`) with Jetpack Compose UI, MediaStore library loading, in-memory search, and background Media3 `PlaybackService`
 - MIT `LICENSE` and initial GitHub Actions build workflow
 
-[Unreleased]: https://github.com/zahidhossin39/musely/compare/v3.5.0...HEAD
+[Unreleased]: https://github.com/zahidhossin39/musely/compare/v4.0.0...HEAD
+[4.0.0]: https://github.com/zahidhossin39/musely/compare/v3.5.0...v4.0.0
 [3.5.0]: https://github.com/zahidhossin39/musely/compare/v3.0.0...v3.5.0
 [3.0.0]: https://github.com/zahidhossin39/musely/compare/v2.0.0...v3.0.0
 [2.0.0]: https://github.com/zahidhossin39/musely/compare/v1.0.0...v2.0.0
