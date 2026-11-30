@@ -155,9 +155,9 @@ internal fun LibraryScreen(
                                     StateMessage(
                                         title = "No videos found",
                                         body = if (hasPartialVideoAccess) {
-                                            "Choose videos using \"Select more\" above and Musely will play their audio."
+                                            "Choose videos using \"Select more\" above to watch them or listen to their audio in Musely."
                                         } else {
-                                            "Add videos to your phone and Musely will play their audio automatically."
+                                            "Add videos to your phone to watch them or listen to their audio in Musely."
                                         },
                                         iconRes = R.drawable.ic_video,
                                     )
@@ -407,16 +407,16 @@ private fun VideoAccessCard(
             }
             Spacer(Modifier.height(16.dp))
             Text(
-                text = "Listen to videos as audio",
+                text = "Watch videos or listen as audio",
                 style = MaterialTheme.typography.titleLarge,
                 textAlign = TextAlign.Center,
             )
             Spacer(Modifier.height(8.dp))
             Text(
                 text = if (declined) {
-                    "Allow video access so Musely can play audio directly from videos on your device without copying files."
+                    "Allow video access so Musely can play videos on your device or stream their audio without copying files."
                 } else {
-                    "Play any video's audio directly in Musely, star favorites to Liked Music, and add them to playlists — no file copying."
+                    "Watch local videos right inside Musely or switch to audio-only anytime, star favorites to Liked Music, and add them to playlists."
                 },
                 style = MaterialTheme.typography.bodyMedium,
                 color = colors.onSurfaceVariant,

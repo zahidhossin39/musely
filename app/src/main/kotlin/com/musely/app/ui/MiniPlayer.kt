@@ -32,6 +32,7 @@ import com.musely.app.AlbumArt
 import com.musely.app.MainViewModel
 import com.musely.app.PlaybackState
 import com.musely.app.R
+import com.musely.app.VideoPlaybackMode
 import com.musely.app.ui.theme.LocalSpotlight
 
 /** Height the library reserves at the bottom so the floating mini player never hides a row. */
@@ -65,9 +66,10 @@ fun MiniPlayer(vm: MainViewModel, state: PlaybackState, onOpen: () -> Unit, modi
                     Text(song.title, style = MaterialTheme.typography.titleSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         if (song.isVideo) {
+                            val audioOnly = state.videoMode == VideoPlaybackMode.AudioOnly
                             Icon(
-                                painterResource(R.drawable.ic_video),
-                                contentDescription = "Video audio",
+                                painterResource(if (audioOnly) R.drawable.ic_headphones else R.drawable.ic_video),
+                                contentDescription = if (audioOnly) "Audio only" else "Video",
                                 modifier = Modifier.size(12.dp),
                                 tint = colors.primary,
                             )
