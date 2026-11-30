@@ -33,12 +33,12 @@
 
 ---
 
-Musely turns the audio and video files already stored on your device into a fast, distraction-free listening library—playing video audio streams directly without copying files—and can download songs and videos from YouTube, YouTube Music, and Spotify links. No accounts, no ads, no analytics.
+Musely turns the audio and video files already stored on your device into a fast, distraction-free media library—letting you watch local videos in-app or switch seamlessly to audio-only playback without copying files—and can download songs and videos from YouTube, YouTube Music, and Spotify links. No accounts, no ads, no analytics.
 
 ## Features
 
 - **Organized local library**: Scans device audio and videos via Android `MediaStore` and observes changes automatically (`ContentObserver`), so newly added tracks appear without manual refreshes.
-- **Play videos as audio**: Listen to local `.mp4`, `.mkv`, and `.webm` videos directly through the audio-only `ExoPlayer` pipeline from the **Videos** tab, playlists, **Liked Music**, search, Mini Player, or lock-screen controls—zero file duplication.
+- **In-app video player & Audio-only mode**: Watch local `.mp4`, `.mkv`, and `.webm` videos directly inside Now Playing or expand to immersive fullscreen landscape with ±10s seeking—or switch anytime to **Audio** mode to listen to just the audio stream without copying files.
 - **Bottom navigation**: Move between **Home**, **Playlists**, **Downloads**, and **Settings** tabs. Each tab remembers where you were, re-tapping a tab returns to its top, and back always leads home first.
 - **Browse by Songs, Videos, Albums, or Artists**: Switch Home views with Material 3 filter chips, jump into album tracklists sorted by track number or artist discographies, and play or shuffle any collection in one tap.
 - **Playlists & Liked Music**: Create custom playlists with YouTube-Music-inspired 2×2 cover artwork collages (for both songs and videos), multi-select and add tracks with `All` / `Songs` / `Videos` filters, reorder items, and star favorites into the pinned **Liked Music** playlist.
@@ -47,9 +47,9 @@ Musely turns the audio and video files already stored on your device into a fast
 - **Track management**: Inspect per-item **File Info** (filename, path, video audio-track detection, size, MIME type, duration, bitrate, sample rate, and modified date), **Hide/Unhide** songs or videos from the library, or **Delete** files from device storage with scoped confirmation.
 - **Settings & GitHub Releases auto-updater**: The **Settings** tab checks `zahidhossin39/musely` GitHub Releases on launch, throttled resume, and on demand (with a badge on the tab when an update is available), then hands the APK URL to your browser via `Intent.ACTION_VIEW`. It also manages hidden tracks and links to permissions, source code, and issue reporting.
 - **Instant multi-word search**: Filter across song titles, video titles, artists, and album names simultaneously in real time.
-- **Expressive Now Playing view**: Breathing cover art or video frame artwork (`0.88x` spring settle when paused), a play/pause button with Material 3 corner-shape morphing, interactive scrubbing, shuffle and repeat (`Off` / `All` / `One`) toggles, and an **Up Next** queue preview.
+- **Expressive Now Playing view**: Inline video viewport with a Material 3 **Video / Audio** toggle and fullscreen landscape mode, breathing cover art (`0.88x` spring settle when paused), a play/pause button with Material 3 corner-shape morphing, interactive scrubbing, shuffle and repeat (`Off` / `All` / `One`) toggles, and an **Up Next** queue preview.
 - **Floating Mini Player**: Persistent bottom card with live progress bar across library and detail screens.
-- **Background & lock-screen playback**: Powered by a `MediaSessionService` with audio-only `ExoPlayer`, audio focus handling, unplug/noisy-output pause, and media notification artwork.
+- **Background & lock-screen playback**: Powered by a `MediaSessionService` with `ExoPlayer`, audio focus handling, unplug/noisy-output pause, media notification artwork, and automatic off-screen video track disabling to save battery while audio continues seamlessly.
 - **Smart artwork loading**: Resolves `MediaStore` audio/video thumbnails, embedded pictures, video frames, album art URIs, and fallback album tracks with an in-memory LRU cache.
 - **Material 3 identity**: Light and dark themes built from Musely Violet (`#6755EF`) and Musely Lime (`#F4FF90`), edge-to-edge layout, time-of-day greetings, and Android 13+ monochrome themed launcher icons.
 
@@ -75,7 +75,7 @@ Musely's library, playlists, artwork decoding, and playback remain **offline** w
 | Permission | Android Version | Purpose |
 | :--- | :--- | :--- |
 | `READ_MEDIA_AUDIO` | Android 13+ (API 33+) | Read local audio files from `MediaStore` |
-| `READ_MEDIA_VIDEO` | Android 13+ (API 33+) | Read local video files to play their audio streams directly |
+| `READ_MEDIA_VIDEO` | Android 13+ (API 33+) | Read local video files to play them in-app or stream their audio |
 | `READ_MEDIA_VISUAL_USER_SELECTED` | Android 14+ (API 34+) | Support partial selected-video access and `"Select more"` picker |
 | `READ_EXTERNAL_STORAGE` | Android 8.0–12 (API 26–32) | Read local audio and video files on pre-Android 13 devices |
 | `WRITE_EXTERNAL_STORAGE` | Android 8.0–10 (API 26–29) | User-confirmed media file deletion on pre-Android 11 devices, and saving downloads on Android 8–9 (`maxSdkVersion="29"`) |
@@ -125,6 +125,7 @@ Musely's library, playlists, artwork decoding, and playback remain **offline** w
 │       │   │   ├── PlaybackService.kt # Background MediaSessionService & ExoPlayer
 │       │   │   ├── PlaylistStore.kt   # Local JSON store for playlists, stars & hidden tracks
 │       │   │   ├── SongActions.kt     # File info metadata & MediaStore media deletion
+│       │   │   ├── VideoPlayback.kt   # Video mode, aspect-ratio & background-rendering logic
 │       │   │   ├── download/          # Link parsing, extraction, download queue, tagging & saving
 │       │   │   └── ui/                # Compose screens, tabs, mini player, components & M3 theme
 │       │   └── res/                   # Vector icons, adaptive/monochrome mipmaps, themes
