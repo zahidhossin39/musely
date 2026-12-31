@@ -91,6 +91,8 @@ internal object MediaResolver {
                 is MediaLink.YouTubePlaylist -> resolvePlaylist(link)
                 is MediaLink.SpotifyTrack, is MediaLink.SpotifyAlbum, is MediaLink.SpotifyPlaylist -> resolveSpotify(link)
                 is MediaLink.SpotifyShortLink -> resolveSpotify(followShortLink(link))
+                is MediaLink.PinterestPin -> resolvePinterest(link)
+                is MediaLink.PinterestShortLink -> resolvePinterest(followPinterestShortLink(link))
             }
         }
     }
@@ -170,6 +172,56 @@ internal object MediaResolver {
                 (MediaLinkParser.parse(candidate) as? ParsedLink.Supported)?.link?.takeIf { it !is MediaLink.SpotifyShortLink }
             }
         return target ?: throw ResolveException("Couldn't open this Spotify share link.")
+    }
+
+    private fun followPinterestShortLink(link: MediaLink.PinterestShortLink): MediaLink.PinterestPin {
+        val response = Http.getText(link.url, HostPolicy.Pinterest)
+        val parsed = MediaLinkParser.parse(response.finalUrl)
+        return (parsed as? ParsedLink.Supported)?.link as? MediaLink.PinterestPin
+            ?: throw ResolveException("Couldn't open this Pinterest share link.")
+    }
+
+    private fun resolvePinterest(link: MediaLink.PinterestPin): ResolvedMedia {
+        val response = Http.getText(link.url, HostPolicy.Pinterest)
+        val media = PinterestParser.parse(response.body, link.pinId)
+            ?: throw ResolveException("Couldn't find a downloadable image or video on this Pinterest pin.")
+        val entries = ArrayList<MediaEntry>(2)
+        if (media.videoUrl != null) {
+            entries += MediaEntry(
+                title = media.title,
+                artist = media.author,
+                album = null,
+                durationMs = 0L,
+                thumbnailUrl = media.thumbnailUrl,
+                source = DownloadSource.DirectMedia(
+                    url = media.videoUrl,
+                    isImage = false,
+                    fallbackUrl = null,
+                ),
+            )
+        }
+        if (media.imageUrl != null) {
+            entries += MediaEntry(
+                title = media.title,
+                artist = media.author,
+                album = null,
+                durationMs = 0L,
+                thumbnailUrl = media.thumbnailUrl,
+                source = DownloadSource.DirectMedia(
+                    url = media.imageUrl,
+                    isImage = true,
+                    fallbackUrl = media.imageFallbackUrl,
+                ),
+            )
+        }
+        return ResolvedMedia(
+            link = link,
+            title = media.title,
+            subtitle = media.author,
+            thumbnailUrl = media.thumbnailUrl ?: media.imageFallbackUrl ?: media.imageUrl,
+            isCollection = false,
+            entries = entries,
+        )
     }
 
     /** Finds the YouTube Music song that matches a Spotify track and returns its watch URL. */

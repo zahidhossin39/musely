@@ -52,12 +52,17 @@ object DownloadHistoryCodec {
                 .put("spotifyTitle", source.track.title)
                 .put("spotifyArtists", JSONArray(source.track.artists))
                 .put("spotifyDurationMs", source.track.durationMs)
+            is DownloadSource.DirectMedia -> json.put("sourceType", "direct")
+                .put("directUrl", source.url)
+                .put("directIsImage", source.isImage)
+                .put("directFallbackUrl", source.fallbackUrl ?: JSONObject.NULL)
         }
         when (val state = item.state) {
             is DownloadState.Completed -> json.put("state", "completed")
                 .put("trackId", state.trackId)
                 .put("sizeBytes", state.sizeBytes)
                 .put("finishedAt", state.finishedAtMs)
+                .put("isImage", state.isImage)
             is DownloadState.Failed -> json.put("state", "failed").put("error", state.message)
             DownloadState.Canceled -> json.put("state", "canceled")
             DownloadState.Queued, DownloadState.Preparing, is DownloadState.Downloading, DownloadState.Processing ->
@@ -69,6 +74,11 @@ object DownloadHistoryCodec {
     private fun decodeItem(json: JSONObject): DownloadItem {
         val source = when (json.getString("sourceType")) {
             "youtube" -> DownloadSource.YouTube(json.getString("sourceUrl"))
+            "direct" -> DownloadSource.DirectMedia(
+                url = json.getString("directUrl"),
+                isImage = json.optBoolean("directIsImage", true),
+                fallbackUrl = json.optStringOrNull("directFallbackUrl"),
+            )
             else -> {
                 val artists = json.optJSONArray("spotifyArtists")
                 DownloadSource.SpotifyMatch(
@@ -101,6 +111,7 @@ object DownloadHistoryCodec {
                 trackId = json.getLong("trackId"),
                 sizeBytes = json.optLong("sizeBytes"),
                 finishedAtMs = json.optLong("finishedAt"),
+                isImage = json.optBoolean("isImage", false),
             )
             "failed" -> DownloadState.Failed(json.optString("error").ifBlank { INTERRUPTED_MESSAGE })
             "canceled" -> DownloadState.Canceled

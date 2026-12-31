@@ -17,12 +17,29 @@ import java.net.URL
  * links are untrusted input, so they must never steer Musely to arbitrary servers.
  */
 internal enum class HostPolicy(private val suffixes: List<String>) {
-    /** Stream files and artwork from YouTube and Spotify CDNs. */
-    Media(listOf("googlevideo.com", "youtube.com", "ytimg.com", "ggpht.com", "googleusercontent.com", "scdn.co", "spotifycdn.com")),
+    /** Stream files and artwork from YouTube, Spotify, and Pinterest CDNs. */
+    Media(
+        listOf(
+            "googlevideo.com", "youtube.com", "ytimg.com", "ggpht.com", "googleusercontent.com",
+            "scdn.co", "spotifycdn.com", "pinimg.com",
+        ),
+    ),
     /** Spotify embed pages. */
     Spotify(listOf("spotify.com")),
     /** Spotify share links bounce through Spotify's link service before reaching open.spotify.com. */
     SpotifyShortLink(listOf("spotify.link", "spoti.fi", "app.link", "spotify.com")),
+    /** Pinterest pin pages and `pin.it` share short-links. */
+    Pinterest(
+        listOf(
+            "pin.it", "pinterest.com", "pinterest.co.uk", "pinterest.ca", "pinterest.de",
+            "pinterest.fr", "pinterest.jp", "pinterest.in", "pinterest.com.au", "pinterest.es",
+            "pinterest.it", "pinterest.pt", "pinterest.nl", "pinterest.se", "pinterest.ph",
+            "pinterest.com.mx", "pinterest.com.br", "pinterest.cl", "pinterest.at", "pinterest.ch",
+            "pinterest.nz", "pinterest.ie", "pinterest.dk", "pinterest.co.kr", "pinterest.ru",
+        ),
+    ),
+    /** Pinterest official image and video CDN. */
+    PinterestMedia(listOf("pinimg.com")),
     ;
 
     fun allows(url: URL): Boolean {

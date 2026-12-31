@@ -168,22 +168,31 @@ object DownloadCenter {
         workDir.deleteRecursively()
         workDir.mkdirs()
         try {
-            val videoUrl = when (val source = request.source) {
-                is DownloadSource.YouTube -> source.url
-                is DownloadSource.SpotifyMatch -> MediaResolver.matchOnYouTubeMusic(source.track)
-            }
-            ensureStillWanted(id)
             val progress = ProgressReporter(id)
-            val prepared = when (request.format) {
-                DownloadFormat.Audio -> MediaFetcher.fetchAudio(videoUrl, workDir, progress::report)
-                DownloadFormat.Video -> MediaFetcher.fetchVideo(videoUrl, request.quality, workDir, progress::report)
+            val prepared = when (val source = request.source) {
+                is DownloadSource.DirectMedia -> MediaFetcher.fetchDirectMedia(source, workDir, progress::report)
+                is DownloadSource.YouTube -> when (request.format) {
+                    DownloadFormat.Audio -> MediaFetcher.fetchAudio(source.url, workDir, progress::report)
+                    DownloadFormat.Video, DownloadFormat.Image -> MediaFetcher.fetchVideo(source.url, request.quality, workDir, progress::report)
+                }
+                is DownloadSource.SpotifyMatch -> {
+                    val videoUrl = MediaResolver.matchOnYouTubeMusic(source.track)
+                    ensureStillWanted(id)
+                    when (request.format) {
+                        DownloadFormat.Audio -> MediaFetcher.fetchAudio(videoUrl, workDir, progress::report)
+                        DownloadFormat.Video, DownloadFormat.Image -> MediaFetcher.fetchVideo(videoUrl, request.quality, workDir, progress::report)
+                    }
+                }
             }
             ensureStillWanted(id)
             setState(id) { if (it.isRunning) DownloadState.Processing else it }
-            val saved = finalize(request, prepared, workDir)
-            request.playlistId?.let { playlistStore.addSongToPlaylist(it, saved.trackId) }
+            val isImage = request.format == DownloadFormat.Image || (request.source as? DownloadSource.DirectMedia)?.isImage == true
+            val saved = finalize(request, prepared, workDir, isImage = isImage)
+            if (!isImage) {
+                request.playlistId?.let { playlistStore.addSongToPlaylist(it, saved.trackId) }
+            }
             // Once the file is in the library, report it honestly even if cancel arrived meanwhile.
-            setState(id) { DownloadState.Completed(saved.trackId, saved.sizeBytes, System.currentTimeMillis()) }
+            setState(id) { DownloadState.Completed(saved.trackId, saved.sizeBytes, System.currentTimeMillis(), isImage = isImage) }
             _items.value.firstOrNull { it.request.id == id }?.let { _events.tryEmit(DownloadEvent.Completed(it, saved.trackId)) }
         } catch (e: CancellationException) {
             // Queued means the user already retried; leave that request alone.
@@ -218,9 +227,14 @@ object DownloadCenter {
         if (stateOf(id)?.isRunning != true) throw CancellationException("Download $id was canceled")
     }
 
-    private suspend fun finalize(request: DownloadRequest, prepared: PreparedMedia, workDir: File): SavedMedia {
+    private suspend fun finalize(
+        request: DownloadRequest,
+        prepared: PreparedMedia,
+        workDir: File,
+        isImage: Boolean,
+    ): SavedMedia {
         val tags = TrackTags(request.title, request.artist, request.album ?: request.title)
-        val file = if (prepared.taggable) {
+        val file = if (prepared.taggable && !isImage) {
             val cover = runCatching { CoverArt.fetchJpeg(request.thumbnailUrl ?: prepared.sourceThumbnailUrl, squareCrop = !prepared.isVideo) }
                 .getOrNull()
             val tagged = File(workDir, "tagged.${prepared.extension}")
@@ -233,14 +247,23 @@ object DownloadCenter {
         }
         ensureStillWanted(request.id)
         return try {
-            MediaStoreSaver.save(
-                context = context(),
-                file = file,
-                displayName = safeFileName(tags, prepared.extension),
-                mimeType = prepared.mimeType,
-                isVideo = prepared.isVideo,
-                onPublishing = { trackId -> recentlySaved[trackId] = SystemClock.elapsedRealtime() },
-            )
+            if (isImage) {
+                MediaStoreSaver.saveImage(
+                    context = context(),
+                    file = file,
+                    displayName = safeFileName(tags, prepared.extension),
+                    mimeType = prepared.mimeType,
+                )
+            } else {
+                MediaStoreSaver.save(
+                    context = context(),
+                    file = file,
+                    displayName = safeFileName(tags, prepared.extension),
+                    mimeType = prepared.mimeType,
+                    isVideo = prepared.isVideo,
+                    onPublishing = { trackId -> recentlySaved[trackId] = SystemClock.elapsedRealtime() },
+                )
+            }
         } catch (e: IOException) {
             throw ResolveException(e.message ?: "Couldn't save to your media library.", e)
         } catch (e: SecurityException) {

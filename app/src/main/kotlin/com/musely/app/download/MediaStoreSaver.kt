@@ -22,10 +22,73 @@ import kotlin.math.min
 /** A file published to the shared media collection, identified the way the library identifies tracks. */
 data class SavedMedia(val trackId: Long, val uri: Uri, val sizeBytes: Long)
 
-/** Publishes finished downloads to `Music/Musely` or `Movies/Musely` so every player can see them. */
+/** Publishes finished downloads to `Music/Musely`, `Movies/Musely`, or `Pictures/Musely`. */
 internal object MediaStoreSaver {
 
     const val FOLDER_NAME = "Musely"
+
+    /** Saves a downloaded image to `Pictures/Musely` without needing extra permissions on Android 10+. */
+    suspend fun saveImage(
+        context: Context,
+        file: File,
+        displayName: String,
+        mimeType: String,
+    ): SavedMedia =
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            saveImageScoped(context, file, displayName, mimeType)
+        } else {
+            saveImageLegacy(context, file, displayName, mimeType)
+        }
+
+    @RequiresApi(Build.VERSION_CODES.Q)
+    private fun saveImageScoped(
+        context: Context,
+        file: File,
+        displayName: String,
+        mimeType: String,
+    ): SavedMedia {
+        val resolver = context.contentResolver
+        val collection = MediaStore.Images.Media.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY)
+        val values = ContentValues().apply {
+            put(MediaStore.MediaColumns.DISPLAY_NAME, displayName)
+            put(MediaStore.MediaColumns.MIME_TYPE, mimeType)
+            put(MediaStore.MediaColumns.RELATIVE_PATH, "${Environment.DIRECTORY_PICTURES}/$FOLDER_NAME")
+            put(MediaStore.MediaColumns.IS_PENDING, 1)
+        }
+        val uri = resolver.insert(collection, values) ?: throw IOException("Couldn't create the image in your gallery")
+        try {
+            resolver.openOutputStream(uri)?.use { out -> file.inputStream().use { it.copyTo(out) } }
+                ?: throw IOException("Couldn't write image to your gallery")
+            resolver.update(uri, ContentValues().apply { put(MediaStore.MediaColumns.IS_PENDING, 0) }, null, null)
+        } catch (e: Exception) {
+            resolver.delete(uri, null, null)
+            throw e
+        }
+        return SavedMedia(ContentUris.parseId(uri), uri, file.length())
+    }
+
+    @Suppress("DEPRECATION")
+    private suspend fun saveImageLegacy(
+        context: Context,
+        file: File,
+        displayName: String,
+        mimeType: String,
+    ): SavedMedia {
+        val folder = File(Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_PICTURES), FOLDER_NAME).apply { mkdirs() }
+        val target = uniqueFile(folder, displayName)
+        val uri = try {
+            file.copyTo(target)
+            suspendCancellableCoroutine<Uri?> { continuation ->
+                MediaScannerConnection.scanFile(context, arrayOf(target.absolutePath), arrayOf(mimeType)) { _, scanned ->
+                    continuation.resume(scanned)
+                }
+            } ?: throw IOException("Your gallery didn't pick up the image")
+        } catch (e: Throwable) {
+            target.delete()
+            throw e
+        }
+        return SavedMedia(ContentUris.parseId(uri), uri, target.length())
+    }
 
     /** [onPublishing] receives the track id just before the file becomes visible to the library. */
     suspend fun save(

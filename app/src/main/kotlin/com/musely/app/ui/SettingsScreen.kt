@@ -150,8 +150,8 @@ internal fun SettingsScreen(
                 ChoiceRow(
                     iconRes = R.drawable.ic_download,
                     title = "Default format",
-                    options = DownloadFormat.entries,
-                    selected = defaultFormat,
+                    options = listOf(DownloadFormat.Audio, DownloadFormat.Video),
+                    selected = if (defaultFormat == DownloadFormat.Image) DownloadFormat.Audio else defaultFormat,
                     label = { if (it == DownloadFormat.Audio) "Audio (M4A)" else "Video (MP4)" },
                     onSelect = downloads::setDefaultFormat,
                 )
@@ -168,7 +168,7 @@ internal fun SettingsScreen(
                 SettingsRow(
                     iconRes = R.drawable.ic_note,
                     title = "Saved to",
-                    subtitle = "Music/Musely for songs · Movies/Musely for videos",
+                    subtitle = "Music/Musely for songs · Movies/Musely for videos · Pictures/Musely for images",
                     onClick = null,
                 )
             }

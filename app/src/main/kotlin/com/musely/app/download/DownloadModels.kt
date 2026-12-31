@@ -4,6 +4,7 @@ package com.musely.app.download
 enum class DownloadFormat(val label: String) {
     Audio("Audio"),
     Video("Video"),
+    Image("Image"),
     ;
 
     companion object {
@@ -15,6 +16,11 @@ enum class DownloadFormat(val label: String) {
 sealed interface DownloadSource {
     data class YouTube(val url: String) : DownloadSource
     data class SpotifyMatch(val track: SpotifyTrackInfo) : DownloadSource
+    data class DirectMedia(
+        val url: String,
+        val isImage: Boolean,
+        val fallbackUrl: String? = null,
+    ) : DownloadSource
 }
 
 /** One file to fetch, with everything needed to retry it later. */
@@ -46,7 +52,12 @@ sealed interface DownloadState {
     }
     /** Merging, tagging and saving to the media library. */
     data object Processing : DownloadState
-    data class Completed(val trackId: Long, val sizeBytes: Long, val finishedAtMs: Long) : DownloadState
+    data class Completed(
+        val trackId: Long,
+        val sizeBytes: Long,
+        val finishedAtMs: Long,
+        val isImage: Boolean = false,
+    ) : DownloadState
     data class Failed(val message: String) : DownloadState
     data object Canceled : DownloadState
 }

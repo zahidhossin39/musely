@@ -46,5 +46,6 @@ class DownloadUiTextTest {
     fun `saved location matches the format folder`() {
         assertEquals("Music/Musely", savedLocation(DownloadFormat.Audio))
         assertEquals("Movies/Musely", savedLocation(DownloadFormat.Video))
+        assertEquals("Pictures/Musely", savedLocation(DownloadFormat.Image))
     }
 }
