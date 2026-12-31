@@ -28,6 +28,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
@@ -56,6 +57,8 @@ internal fun SettingsScreen(
     val hiddenSongs by vm.hiddenSongs.collectAsStateWithLifecycle()
     val defaultFormat by downloads.defaultFormat.collectAsStateWithLifecycle()
     val videoQuality by downloads.videoQuality.collectAsStateWithLifecycle()
+    val skipIntervalSeconds by rememberSkipIntervalSeconds()
+    val context = LocalContext.current
     var showHiddenSheet by remember { mutableStateOf(false) }
     val openUrl: (String) -> Unit = { url -> vm.openUpdateUrl(url) }
 
@@ -105,6 +108,20 @@ internal fun SettingsScreen(
                     title = "Saved to",
                     subtitle = "Music/Musely for songs · Movies/Musely for videos",
                     onClick = null,
+                )
+            }
+        }
+
+        item(key = "playback-title") { SettingsSectionTitle("Playback") }
+        item(key = "playback") {
+            SettingsGroup {
+                ChoiceRow(
+                    iconRes = R.drawable.ic_forward,
+                    title = "Skip interval",
+                    options = SKIP_INTERVAL_OPTIONS,
+                    selected = skipIntervalSeconds,
+                    label = ::skipIntervalLabel,
+                    onSelect = { SkipIntervalPrefs.setIntervalSeconds(it, context) },
                 )
             }
         }
