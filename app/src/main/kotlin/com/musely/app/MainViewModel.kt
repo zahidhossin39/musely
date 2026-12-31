@@ -27,6 +27,7 @@ import com.musely.app.ui.computeMediaItemMoveInsertionIndex
 import java.lang.ref.WeakReference
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -115,6 +116,10 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     private val playbackStateStore = PlaybackStateStore(app)
     private var savedPlaybackState: SavedPlaybackState = playbackStateStore.load()
     private var lastSavedState: SavedPlaybackState? = null
+    private val pendingStateSaves = Channel<Pair<Long, SavedPlaybackState>>(Channel.CONFLATED)
+    private val savedWriteLock = Any()
+    private var nextSaveSeq: Long = 0L
+    private var lastCommittedSaveSeq: Long = 0L
     private val _userState = MutableStateFlow(store.loadState())
 
     private val _allSongs = MutableStateFlow<List<Song>>(emptyList())
@@ -366,6 +371,11 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     init {
+        viewModelScope.launch(Dispatchers.IO) {
+            for ((seq, state) in pendingStateSaves) {
+                commitPlaybackState(seq, state)
+            }
+        }
         val token = SessionToken(app, ComponentName(app, PlaybackService::class.java))
         controllerFuture = MediaController.Builder(app, token).buildAsync()
         controllerFuture.addListener({
@@ -713,6 +723,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         repeatModeOverride: Int? = null,
         videoModeOverride: VideoPlaybackMode? = null,
         positionOverrideMs: Long? = null,
+        flushImmediately: Boolean = false,
     ) {
         if (!restoreCompleted || isApplyingRestore) return
         val c = controller ?: return
@@ -754,13 +765,26 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             preservedUnpermittedSavedState = snapshot
         }
         savedPlaybackState = snapshot
-        writePlaybackState(snapshot)
+        writePlaybackState(snapshot, flushImmediately = flushImmediately)
     }
 
-    private fun writePlaybackState(state: SavedPlaybackState) {
+    private fun writePlaybackState(state: SavedPlaybackState, flushImmediately: Boolean = false) {
         if (state == lastSavedState) return
         lastSavedState = state
-        playbackStateStore.save(state)
+        val seq = ++nextSaveSeq
+        if (flushImmediately) {
+            commitPlaybackState(seq, state)
+        } else {
+            pendingStateSaves.trySend(seq to state)
+        }
+    }
+
+    private fun commitPlaybackState(seq: Long, state: SavedPlaybackState) {
+        synchronized(savedWriteLock) {
+            if (seq < lastCommittedSaveSeq) return
+            lastCommittedSaveSeq = seq
+            playbackStateStore.save(state)
+        }
     }
 
     private fun updatePeriodicSaveLoop(isPlaying: Boolean) {
@@ -1077,7 +1101,8 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     override fun onCleared() {
         periodicSaveJob?.cancel()
         periodicSaveJob = null
-        savePlaybackState()
+        savePlaybackState(flushImmediately = true)
+        pendingStateSaves.close()
         getApplication<Application>().contentResolver.unregisterContentObserver(observer)
         isPlayerVisible = false
         attachedTextureView = null
