@@ -4,6 +4,7 @@ import android.app.Activity
 import android.content.Context
 import android.content.ContextWrapper
 import android.content.pm.ActivityInfo
+import android.os.SystemClock
 import android.view.TextureView
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
@@ -233,7 +234,24 @@ internal fun InlineVideoViewport(
                 .background(Color.Black)
                 .pointerInput(song.id) {
                     detectTapGestures(
-                        onTap = { showOverlay = !showOverlay },
+                        onTap = { offset ->
+                            val direction = if (offset.x < size.width / 2f) -1 else 1
+                            if (shouldSingleTapStackSkip(
+                                    current = skipFeedbackState.value,
+                                    direction = direction,
+                                    nowMs = SystemClock.elapsedRealtime(),
+                                )
+                            ) {
+                                performSkipTap(
+                                    feedbackState = skipFeedbackState,
+                                    direction = direction,
+                                    intervalSeconds = latestSkipIntervalSeconds,
+                                    seekBy = vm::seekBy,
+                                )
+                            } else {
+                                showOverlay = !showOverlay
+                            }
+                        },
                         onDoubleTap = { offset ->
                             val direction = if (offset.x < size.width / 2f) -1 else 1
                             performSkipTap(
@@ -390,9 +408,24 @@ internal fun FullscreenVideoPlayer(
             .background(Color.Black)
             .pointerInput(song.id) {
                 detectTapGestures(
-                    onTap = {
-                        controlsVisible = !controlsVisible
-                        interactionTick++
+                    onTap = { offset ->
+                        val direction = if (offset.x < size.width / 2f) -1 else 1
+                        if (shouldSingleTapStackSkip(
+                                current = skipFeedbackState.value,
+                                direction = direction,
+                                nowMs = SystemClock.elapsedRealtime(),
+                            )
+                        ) {
+                            performSkipTap(
+                                feedbackState = skipFeedbackState,
+                                direction = direction,
+                                intervalSeconds = latestSkipIntervalSeconds,
+                                seekBy = vm::seekBy,
+                            )
+                        } else {
+                            controlsVisible = !controlsVisible
+                            interactionTick++
+                        }
                     },
                     onDoubleTap = { offset ->
                         val direction = if (offset.x < size.width / 2f) -1 else 1

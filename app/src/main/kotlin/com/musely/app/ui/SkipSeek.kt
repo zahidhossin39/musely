@@ -73,6 +73,23 @@ internal data class SkipFeedbackState(
 )
 
 /**
+ * Returns true when a single tap on [direction] arrives within [windowMs] of an active skip badge
+ * on the same side, letting users stack skips with 1 extra tap (`+10s -> +20s`) like YouTube/VLC.
+ */
+internal fun shouldSingleTapStackSkip(
+    current: SkipFeedbackState?,
+    direction: Int,
+    nowMs: Long,
+    windowMs: Long = SKIP_STACK_WINDOW_MS,
+): Boolean {
+    if (current == null) return false
+    val normalizedDirection = if (direction < 0) -1 else 1
+    return current.direction == normalizedDirection &&
+        nowMs >= current.lastTapMs &&
+        (nowMs - current.lastTapMs) <= windowMs
+}
+
+/**
  * Records a skip tap and accumulates consecutive taps in the same direction within [windowMs].
  * Switching sides, exceeding [windowMs], or a backward clock jump resets to a single step.
  */
@@ -85,10 +102,7 @@ internal fun registerSkipTap(
 ): SkipFeedbackState {
     val normalizedDirection = if (direction < 0) -1 else 1
     val stepMs = skipStepMs(normalizedDirection, intervalSeconds)
-    val canStack = current != null &&
-        current.direction == normalizedDirection &&
-        nowMs >= current.lastTapMs &&
-        (nowMs - current.lastTapMs) <= windowMs
+    val canStack = shouldSingleTapStackSkip(current, normalizedDirection, nowMs, windowMs)
     val totalDeltaMs = if (canStack) current.totalDeltaMs + stepMs else stepMs
     val nextTick = (current?.tick ?: 0) + 1
     return SkipFeedbackState(
