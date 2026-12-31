@@ -78,9 +78,26 @@ class LibraryTest {
 
         assertEquals(songs, songs.search(""))
         assertEquals(songs, songs.search("   "))
+        assertEquals(songs, songs.search("\t \n "))
         assertEquals(listOf(songs[0]), songs.search("luna nightfall"))
+        assertEquals(listOf(songs[0]), songs.search("  luna\t\nnightfall  "))
         assertEquals(listOf(songs[0]), songs.search("ECHO"))
         assertTrue(songs.search("luna morning").isEmpty())
+    }
+
+    @Test
+    fun search_isLocaleIndependentForCaseFolding() {
+        val songs = listOf(
+            song(id = 1L, title = "Midnight", artist = "Iris", album = "Night"),
+        )
+        val original = java.util.Locale.getDefault()
+        try {
+            java.util.Locale.setDefault(java.util.Locale.forLanguageTag("tr-TR"))
+            assertEquals(listOf(songs[0]), songs.search("IRIS"))
+            assertEquals(listOf(songs[0]), songs.search("midnight"))
+        } finally {
+            java.util.Locale.setDefault(original)
+        }
     }
 
     @Test

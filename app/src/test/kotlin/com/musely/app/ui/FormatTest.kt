@@ -26,15 +26,31 @@ class FormatTest {
     @Test
     fun formatTime_formatsMinutesAndHours() {
         assertEquals("0:00", formatTime(0L))
+        assertEquals("0:00", formatTime(-5_000L))
+        assertEquals("0:00", formatTime(Long.MIN_VALUE))
         assertEquals("0:45", formatTime(45_000L))
         assertEquals("3:05", formatTime(185_000L))
         assertEquals("1:02:03", formatTime(3_723_000L))
     }
 
     @Test
+    fun formatTime_usesAsciiDigitsRegardlessOfDefaultLocale() {
+        val original = Locale.getDefault()
+        try {
+            Locale.setDefault(Locale.forLanguageTag("ar-EG"))
+            assertEquals("3:05", formatTime(185_000L))
+            assertEquals("1:02:03", formatTime(3_723_000L))
+        } finally {
+            Locale.setDefault(original)
+        }
+    }
+
+    @Test
     fun formatTotal_formatsHoursAndMinutes() {
         assertEquals("0 min", formatTotal(emptyList()))
-        assertEquals("48 min", formatTotal(listOf(song(48 * 60_000L))))
+        assertEquals("0 min", formatTotal(listOf(song(-10_000L))))
+        assertEquals("< 1 min", formatTotal(listOf(song(45_000L))))
+        assertEquals("48 min", formatTotal(listOf(song(48 * 60_000L), song(-30_000L))))
         assertEquals("2 hr", formatTotal(listOf(song(120 * 60_000L))))
         assertEquals("1 hr 12 min", formatTotal(listOf(song(72 * 60_000L))))
     }
