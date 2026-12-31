@@ -24,6 +24,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.FilledIconButton
 import androidx.compose.material3.FilledTonalIconToggleButton
@@ -37,6 +38,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -51,7 +53,11 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -61,8 +67,13 @@ import com.musely.app.AlbumArt
 import com.musely.app.MainViewModel
 import com.musely.app.PlaybackState
 import com.musely.app.R
+import com.musely.app.SleepTimerController
+import com.musely.app.SleepTimerMode
+import com.musely.app.SleepTimerState
 import com.musely.app.Song
 import com.musely.app.VideoPlaybackMode
+import com.musely.app.formatSleepInlineNote
+import com.musely.app.formatSleepTimerPill
 import com.musely.app.shouldExitFullscreen
 import com.musely.app.ui.theme.LocalSpotlight
 
@@ -72,6 +83,10 @@ private const val PAUSED_ART_SCALE = 0.88f
 fun NowPlayingScreen(vm: MainViewModel, songActions: SongActionsUi, onClose: () -> Unit) {
     val state by vm.playback.collectAsStateWithLifecycle()
     val starredIds by vm.starredIds.collectAsStateWithLifecycle()
+    val context = LocalContext.current
+    val appContext = context.applicationContext ?: context
+    SideEffect { SleepTimerController.init(appContext) }
+    val sleepState by SleepTimerController.state.collectAsStateWithLifecycle()
     val skipIntervalSeconds by rememberSkipIntervalSeconds()
     val latestSkipIntervalSeconds by rememberUpdatedState(skipIntervalSeconds)
     val song = state.song ?: return
@@ -80,11 +95,15 @@ fun NowPlayingScreen(vm: MainViewModel, songActions: SongActionsUi, onClose: () 
     val spotlight = LocalSpotlight.current
     var isFullscreen by rememberSaveable { mutableStateOf(false) }
     var showQueueSheet by rememberSaveable { mutableStateOf(false) }
+    var showSleepTimerSheet by rememberSaveable { mutableStateOf(false) }
     val skipFeedbackState = rememberSkipFeedback(song.id)
 
     val showInlineVideo = song.isVideo && state.videoMode == VideoPlaybackMode.Video
 
     LaunchedEffect(isFullscreen, song.isVideo, state.videoMode) {
+        if (isFullscreen) {
+            showSleepTimerSheet = false
+        }
         if (shouldExitFullscreen(isFullscreen, song.isVideo, state.videoMode)) {
             isFullscreen = false
         }
@@ -131,7 +150,9 @@ fun NowPlayingScreen(vm: MainViewModel, songActions: SongActionsUi, onClose: () 
                 album = song.album,
                 isVideo = song.isVideo,
                 videoMode = state.videoMode,
+                sleepState = sleepState,
                 onSelectVideoMode = vm::setVideoMode,
+                onOpenSleepTimer = { showSleepTimerSheet = true },
                 onClose = onClose,
             )
             Box(Modifier.weight(1f).fillMaxWidth().padding(vertical = 20.dp), contentAlignment = Alignment.Center) {
@@ -209,17 +230,29 @@ fun NowPlayingScreen(vm: MainViewModel, songActions: SongActionsUi, onClose: () 
                             )
                             Spacer(Modifier.width(6.dp))
                         }
+                        val baseArtist = if (song.isVideo && state.videoMode == VideoPlaybackMode.AudioOnly) {
+                            "${song.artist} · Audio only"
+                        } else {
+                            song.artist
+                        }
+                        val sleepInlineNote = formatSleepInlineNote(sleepState)
                         Text(
-                            if (song.isVideo && state.videoMode == VideoPlaybackMode.AudioOnly) {
-                                "${song.artist} · Audio only"
-                            } else {
-                                song.artist
-                            },
+                            baseArtist,
+                            modifier = Modifier.weight(1f, fill = false),
                             style = MaterialTheme.typography.bodyLarge,
                             color = colors.onSurfaceVariant,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
                         )
+                        if (sleepInlineNote != null) {
+                            Text(
+                                " · $sleepInlineNote",
+                                style = MaterialTheme.typography.labelLarge.copy(fontFeatureSettings = "tnum"),
+                                color = colors.primary,
+                                maxLines = 1,
+                                softWrap = false,
+                            )
+                        }
                     }
                 }
                 Spacer(Modifier.width(4.dp))
@@ -268,6 +301,21 @@ fun NowPlayingScreen(vm: MainViewModel, songActions: SongActionsUi, onClose: () 
             onRemoveAt = vm::removeQueueItemAt,
         )
     }
+
+    if (showSleepTimerSheet && !isFullscreen) {
+        SleepTimerSheet(
+            vm = vm,
+            song = song,
+            playbackState = state,
+            sleepState = sleepState,
+            onDismiss = { showSleepTimerSheet = false },
+            onSelectDurationMinutes = { minutes -> SleepTimerController.startDuration(minutes, appContext) },
+            onSelectEndOfTrack = { SleepTimerController.startEndOfTrack(appContext) },
+            onExtend = { SleepTimerController.extend() },
+            onCancel = { SleepTimerController.cancel() },
+            onToggleFadeOut = { enabled -> SleepTimerController.setFadeOutEnabled(enabled, appContext) },
+        )
+    }
 }
 
 @Composable
@@ -275,12 +323,17 @@ private fun TopBar(
     album: String,
     isVideo: Boolean,
     videoMode: VideoPlaybackMode,
+    sleepState: SleepTimerState,
     onSelectVideoMode: (VideoPlaybackMode) -> Unit,
+    onOpenSleepTimer: () -> Unit,
     onClose: () -> Unit,
 ) {
     Row(Modifier.fillMaxWidth().padding(top = 4.dp), verticalAlignment = Alignment.CenterVertically) {
         IconButton(onClick = onClose) { Icon(painterResource(R.drawable.ic_down), "Close player") }
-        Box(Modifier.weight(1f), contentAlignment = Alignment.Center) {
+        Box(
+            Modifier.weight(1f).padding(horizontal = 4.dp),
+            contentAlignment = Alignment.Center,
+        ) {
             if (isVideo) {
                 VideoModeSwitch(mode = videoMode, onSelect = onSelectVideoMode)
             } else {
@@ -295,7 +348,65 @@ private fun TopBar(
                 }
             }
         }
-        Spacer(Modifier.width(48.dp))
+        SleepTimerTopButton(
+            state = sleepState,
+            compact = isVideo,
+            onClick = onOpenSleepTimer,
+        )
+    }
+}
+
+@Composable
+private fun SleepTimerTopButton(
+    state: SleepTimerState,
+    compact: Boolean,
+    onClick: () -> Unit,
+) {
+    val colors = MaterialTheme.colorScheme
+    val pillLabel = formatSleepTimerPill(state)
+    if (pillLabel == null) {
+        IconButton(onClick = onClick) {
+            Icon(
+                painterResource(R.drawable.ic_sleep_timer),
+                contentDescription = "Sleep timer",
+                tint = colors.onSurfaceVariant,
+            )
+        }
+        return
+    }
+    val accessibilityLabel = when (state.mode) {
+        SleepTimerMode.EndOfTrack -> "Sleep timer, stops after current track"
+        SleepTimerMode.Duration -> "Sleep timer, $pillLabel remaining"
+        SleepTimerMode.Off -> "Sleep timer"
+    }
+    Surface(
+        onClick = onClick,
+        shape = CircleShape,
+        color = colors.primaryContainer,
+        contentColor = colors.onPrimaryContainer,
+        modifier = Modifier.semantics { contentDescription = accessibilityLabel },
+    ) {
+        Row(
+            modifier = Modifier.padding(
+                horizontal = if (compact) 8.dp else 10.dp,
+                vertical = 7.dp,
+            ),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(4.dp),
+        ) {
+            Icon(
+                painterResource(R.drawable.ic_sleep_timer),
+                contentDescription = null,
+                modifier = Modifier.size(16.dp),
+            )
+            Text(
+                text = pillLabel,
+                style = MaterialTheme.typography.labelMedium.copy(fontFeatureSettings = "tnum"),
+                fontWeight = FontWeight.SemiBold,
+                maxLines = 1,
+                softWrap = false,
+            )
+        }
     }
 }
 
