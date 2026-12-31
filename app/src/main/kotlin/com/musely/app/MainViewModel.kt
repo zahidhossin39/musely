@@ -207,7 +207,8 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     private var restoreCompleted: Boolean = false
     private var isApplyingRestore: Boolean = false
     private var userChangedVideoMode: Boolean = false
-    private var initialLibraryScanSucceeded: Boolean = false
+    private var libraryScanAttempted: Boolean = false
+    private var audioScanSucceeded: Boolean = false
     private var videoScanSucceeded: Boolean = false
     private var pendingRestoredTrackId: Long? = null
     private var pendingRestoredPositionMs: Long = 0L
@@ -449,10 +450,9 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             _allSongs.value = audioList
             _allVideos.value = videoList
             refreshUserState()
-            if (canReadAudio && audioResult.isSuccess) {
-                initialLibraryScanSucceeded = true
-            }
+            audioScanSucceeded = canReadAudio && audioResult.isSuccess
             videoScanSucceeded = canReadVideos && videoResult.isSuccess
+            libraryScanAttempted = true
             _loaded.value = true
             applyVideoRenderingState()
             syncPlayback()
@@ -619,10 +619,23 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     private fun maybeRestoreQueue() {
         if (restoreCompleted) return
         val c = controller ?: return
-        if (!initialLibraryScanSucceeded) return
         if (c.mediaItemCount > 0) {
             restoreCompleted = true
             updatePeriodicSaveLoop(c.isPlaying)
+            return
+        }
+        val app = getApplication<Application>()
+        val canReadAudio = hasAudioAccess(app)
+        val canReadVideos = hasVideoAccess(app)
+        if (shouldDeferPlaybackRestore(
+                savedQueueTrackIds = savedPlaybackState.queueTrackIds,
+                canReadAudio = canReadAudio,
+                canReadVideos = canReadVideos,
+                audioScanSucceeded = audioScanSucceeded,
+                videoScanSucceeded = videoScanSucceeded,
+                libraryScanAttempted = libraryScanAttempted,
+            )
+        ) {
             return
         }
         val plan = resolveRestoredPlayback(
@@ -631,9 +644,10 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             hiddenIds = _userState.value.hiddenSongIds,
         )
         if (!plan.hasQueue) {
-            val waitingForVideos = !videoScanSucceeded &&
-                savedPlaybackState.queueTrackIds.any(::isVideoTrackId)
-            if (!waitingForVideos) {
+            val missingPermissionForSavedTracks =
+                (!canReadAudio && savedPlaybackState.queueTrackIds.any { !isVideoTrackId(it) }) ||
+                    (!canReadVideos && savedPlaybackState.queueTrackIds.any(::isVideoTrackId))
+            if (!missingPermissionForSavedTracks) {
                 restoreCompleted = true
             }
             return

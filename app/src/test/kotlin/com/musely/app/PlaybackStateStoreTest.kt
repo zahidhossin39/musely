@@ -308,4 +308,120 @@ class PlaybackStateStoreTest {
         assertEquals(15_000L, plan.positionMs)
         assertEquals(Player.REPEAT_MODE_OFF, plan.repeatMode)
     }
+
+    @Test
+    fun shouldDeferPlaybackRestore_waitsForPendingOrFailedScansOfMixedQueues() {
+        val mixed = listOf(1L, videoTrackId(5L))
+
+        // Before any scan runs
+        assertTrue(
+            shouldDeferPlaybackRestore(
+                savedQueueTrackIds = mixed,
+                canReadAudio = true,
+                canReadVideos = true,
+                audioScanSucceeded = false,
+                videoScanSucceeded = false,
+                libraryScanAttempted = false,
+            ),
+        )
+
+        // Mixed queue: audio succeeded, video scan failed transiently while permitted -> defer!
+        assertTrue(
+            shouldDeferPlaybackRestore(
+                savedQueueTrackIds = mixed,
+                canReadAudio = true,
+                canReadVideos = true,
+                audioScanSucceeded = true,
+                videoScanSucceeded = false,
+                libraryScanAttempted = true,
+            ),
+        )
+
+        // Mixed queue: video succeeded, audio scan failed transiently while permitted -> defer!
+        assertTrue(
+            shouldDeferPlaybackRestore(
+                savedQueueTrackIds = mixed,
+                canReadAudio = true,
+                canReadVideos = true,
+                audioScanSucceeded = false,
+                videoScanSucceeded = true,
+                libraryScanAttempted = true,
+            ),
+        )
+
+        // Mixed queue: both permitted scans succeeded -> proceed!
+        assertFalse(
+            shouldDeferPlaybackRestore(
+                savedQueueTrackIds = mixed,
+                canReadAudio = true,
+                canReadVideos = true,
+                audioScanSucceeded = true,
+                videoScanSucceeded = true,
+                libraryScanAttempted = true,
+            ),
+        )
+
+        // Mixed queue: video permission not granted, audio succeeded -> proceed with surviving audio!
+        assertFalse(
+            shouldDeferPlaybackRestore(
+                savedQueueTrackIds = mixed,
+                canReadAudio = true,
+                canReadVideos = false,
+                audioScanSucceeded = true,
+                videoScanSucceeded = false,
+                libraryScanAttempted = true,
+            ),
+        )
+    }
+
+    @Test
+    fun shouldDeferPlaybackRestore_handlesVideoOnlyPermissionAndEmptySavedQueue() {
+        val videoOnlyQueue = listOf(videoTrackId(3L))
+
+        // Video-only permission granted and video scan succeeded -> proceed without waiting for audio!
+        assertFalse(
+            shouldDeferPlaybackRestore(
+                savedQueueTrackIds = videoOnlyQueue,
+                canReadAudio = false,
+                canReadVideos = true,
+                audioScanSucceeded = false,
+                videoScanSucceeded = true,
+                libraryScanAttempted = true,
+            ),
+        )
+
+        // Empty saved queue with readable permission waits until at least one scan succeeds
+        assertTrue(
+            shouldDeferPlaybackRestore(
+                savedQueueTrackIds = emptyList(),
+                canReadAudio = false,
+                canReadVideos = true,
+                audioScanSucceeded = false,
+                videoScanSucceeded = false,
+                libraryScanAttempted = true,
+            ),
+        )
+        assertFalse(
+            shouldDeferPlaybackRestore(
+                savedQueueTrackIds = emptyList(),
+                canReadAudio = false,
+                canReadVideos = true,
+                audioScanSucceeded = false,
+                videoScanSucceeded = true,
+                libraryScanAttempted = true,
+            ),
+        )
+
+        // Empty saved queue with neither permission granted after scan attempt does not stall forever
+        assertFalse(
+            shouldDeferPlaybackRestore(
+                savedQueueTrackIds = emptyList(),
+                canReadAudio = false,
+                canReadVideos = false,
+                audioScanSucceeded = false,
+                videoScanSucceeded = false,
+                libraryScanAttempted = true,
+            ),
+        )
+    }
 }

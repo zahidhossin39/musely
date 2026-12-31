@@ -98,7 +98,7 @@ fun decodePlaybackStateJson(raw: String): SavedPlaybackState {
             repeatMode = repeatMode,
             videoMode = videoMode,
         )
-    } catch (_: Throwable) {
+    } catch (_: Exception) {
         SavedPlaybackState()
     }
 }
@@ -122,6 +122,31 @@ private fun decodeTrackKeyValue(value: Any?): Long? = when (value) {
     is Short -> value.toLong().takeIf { it >= 0L }
     is Byte -> value.toLong().takeIf { it >= 0L }
     else -> null
+}
+
+/**
+ * Returns true when queue restoration should wait for a pending or failed media scan rather than
+ * partially restoring a mixed queue or prematurely marking restore complete.
+ */
+internal fun shouldDeferPlaybackRestore(
+    savedQueueTrackIds: List<Long>,
+    canReadAudio: Boolean,
+    canReadVideos: Boolean,
+    audioScanSucceeded: Boolean,
+    videoScanSucceeded: Boolean,
+    libraryScanAttempted: Boolean,
+): Boolean {
+    if (!libraryScanAttempted) return true
+    val hasAudioTracks = savedQueueTrackIds.any { !isVideoTrackId(it) }
+    val hasVideoTracks = savedQueueTrackIds.any(::isVideoTrackId)
+    val waitingForAudio = canReadAudio && !audioScanSucceeded && hasAudioTracks
+    val waitingForVideos = canReadVideos && !videoScanSucceeded && hasVideoTracks
+    if (waitingForAudio || waitingForVideos) return true
+    if (savedQueueTrackIds.isEmpty()) {
+        val canScanAnything = canReadAudio || canReadVideos
+        return canScanAnything && !audioScanSucceeded && !videoScanSucceeded
+    }
+    return false
 }
 
 /**
