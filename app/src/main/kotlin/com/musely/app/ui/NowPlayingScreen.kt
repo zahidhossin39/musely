@@ -79,6 +79,7 @@ fun NowPlayingScreen(vm: MainViewModel, songActions: SongActionsUi, onClose: () 
     val colors = MaterialTheme.colorScheme
     val spotlight = LocalSpotlight.current
     var isFullscreen by rememberSaveable { mutableStateOf(false) }
+    var showQueueSheet by rememberSaveable { mutableStateOf(false) }
     val skipFeedbackState = rememberSkipFeedback(song.id)
 
     val showInlineVideo = song.isVideo && state.videoMode == VideoPlaybackMode.Video
@@ -249,9 +250,23 @@ fun NowPlayingScreen(vm: MainViewModel, songActions: SongActionsUi, onClose: () 
             Spacer(Modifier.height(8.dp))
             Controls(vm, state)
             Spacer(Modifier.height(24.dp))
-            UpNext(state.nextSong)
+            UpNext(
+                next = state.nextSong,
+                queueSize = state.queue.size,
+                onClick = { showQueueSheet = true },
+            )
             Spacer(Modifier.height(16.dp))
         }
+    }
+
+    if (showQueueSheet && !isFullscreen) {
+        QueueSheet(
+            state = state,
+            onDismiss = { showQueueSheet = false },
+            onSkipToIndex = vm::skipToQueueIndex,
+            onMoveItem = vm::moveQueueItem,
+            onRemoveAt = vm::removeQueueItemAt,
+        )
     }
 }
 
@@ -379,31 +394,67 @@ private fun Controls(vm: MainViewModel, state: PlaybackState) {
 }
 
 @Composable
-private fun UpNext(next: Song?) {
+private fun UpNext(next: Song?, queueSize: Int, onClick: () -> Unit) {
     val colors = MaterialTheme.colorScheme
     Surface(
+        onClick = onClick,
         modifier = Modifier.fillMaxWidth(),
         shape = RoundedCornerShape(20.dp),
         color = colors.surfaceContainerHigh.copy(alpha = 0.8f),
     ) {
         Row(Modifier.padding(horizontal = 14.dp, vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {
             if (next == null) {
-                Text(
-                    "That's the end of the queue. Enjoy the quiet, or hit shuffle.",
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = colors.onSurfaceVariant,
+                Column(Modifier.weight(1f)) {
+                    Text(
+                        "UP NEXT",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = colors.primary,
+                        letterSpacing = 1.5.sp,
+                    )
+                    Text(
+                        if (queueSize > 1) {
+                            "That's the end of the queue · Tap to view"
+                        } else {
+                            "That's the end of the queue. Enjoy the quiet, or hit shuffle."
+                        },
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = colors.onSurfaceVariant,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+                Spacer(Modifier.width(8.dp))
+                Icon(
+                    painterResource(R.drawable.ic_down),
+                    contentDescription = "Open queue",
+                    modifier = Modifier
+                        .size(20.dp)
+                        .graphicsLayer { rotationZ = 180f },
+                    tint = colors.onSurfaceVariant,
                 )
                 return@Row
             }
             AlbumArt(next.albumId, Modifier.size(40.dp), songId = next.id, corner = 10.dp, isVideo = next.isVideo)
             Spacer(Modifier.width(12.dp))
             Column(Modifier.weight(1f)) {
-                Text(
-                    "UP NEXT",
-                    style = MaterialTheme.typography.labelSmall,
-                    color = colors.primary,
-                    letterSpacing = 1.5.sp,
-                )
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    Text(
+                        "UP NEXT",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = colors.primary,
+                        letterSpacing = 1.5.sp,
+                    )
+                    Text(
+                        "Tap to edit queue",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = colors.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
                 Text(
                     "${next.title} · ${next.artist}",
                     style = MaterialTheme.typography.bodyMedium,
@@ -411,6 +462,15 @@ private fun UpNext(next: Song?) {
                     overflow = TextOverflow.Ellipsis,
                 )
             }
+            Spacer(Modifier.width(8.dp))
+            Icon(
+                painterResource(R.drawable.ic_down),
+                contentDescription = "Open queue",
+                modifier = Modifier
+                    .size(20.dp)
+                    .graphicsLayer { rotationZ = 180f },
+                tint = colors.onSurfaceVariant,
+            )
         }
     }
 }

@@ -23,6 +23,7 @@ import androidx.media3.session.SessionToken
 import com.google.common.util.concurrent.ListenableFuture
 import com.musely.app.download.DownloadCenter
 import com.musely.app.download.DownloadEvent
+import com.musely.app.ui.computeMediaItemMoveInsertionIndex
 import java.lang.ref.WeakReference
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -48,6 +49,8 @@ data class PlaybackState(
     val durationMs: Long = 0,
     /** The song that plays after the current one, if the queue has one. */
     val nextSong: Song? = null,
+    val queue: List<Song> = emptyList(),
+    val currentQueueIndex: Int = -1,
     val videoMode: VideoPlaybackMode = VideoPlaybackMode.Video,
     val videoDimensions: VideoDimensions = VideoDimensions(),
     val videoFrameRendered: Boolean = false,
@@ -192,6 +195,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     private var updateJob: Job? = null
 
     private var songsById: Map<Long, Song> = emptyMap()
+    private var queueMediaIndices: List<Int> = emptyList()
     private var controller: MediaController? = null
     private val controllerFuture: ListenableFuture<MediaController>
     private var loadJob: Job? = null
@@ -755,6 +759,20 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
 
     private fun syncPlayback() {
         val c = controller ?: return
+        val rawCount = c.mediaItemCount
+        val rawCurrent = c.currentMediaItemIndex
+        val queueEntries = ArrayList<Song>(rawCount)
+        val rawIndices = ArrayList<Int>(rawCount)
+        var resolvedCurrentIndex = -1
+        for (i in 0 until rawCount) {
+            val song = songFor(c.getMediaItemAt(i)) ?: continue
+            if (i == rawCurrent) {
+                resolvedCurrentIndex = queueEntries.size
+            }
+            queueEntries += song
+            rawIndices += i
+        }
+        queueMediaIndices = rawIndices
         val currentSong = c.currentMediaItem?.let(::songFor)
         val nextIndex = c.nextMediaItemIndex
         val renderingVideo = shouldRenderVideo(
@@ -770,11 +788,18 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             repeatMode = c.repeatMode,
             durationMs = c.duration.coerceAtLeast(0),
             nextSong = if (nextIndex == C.INDEX_UNSET) null else songFor(c.getMediaItemAt(nextIndex)),
+            queue = queueEntries,
+            currentQueueIndex = resolvedCurrentIndex,
             videoMode = videoMode,
             videoDimensions = videoDimensions,
             videoFrameRendered = videoFrameRendered && renderingVideo,
             isRenderingVideo = renderingVideo,
         )
+    }
+
+    private fun resolveControllerQueueIndex(index: Int, controller: MediaController): Int? {
+        val rawIndex = queueMediaIndices.getOrNull(index) ?: return null
+        return rawIndex.takeIf { it in 0 until controller.mediaItemCount }
     }
 
     private fun isVideoRenderingDesired(): Boolean {
@@ -926,6 +951,50 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         pendingRestoredTrackId = null
         pendingRestoredPositionMs = 0L
         c.seekToPrevious()
+    }
+
+    fun skipToQueueIndex(index: Int) {
+        val c = controller ?: return
+        val rawIndex = resolveControllerQueueIndex(index, c) ?: return
+        if (rawIndex == c.currentMediaItemIndex) {
+            if (!c.isPlaying) togglePlay()
+            return
+        }
+        pendingRestoredTrackId = null
+        pendingRestoredPositionMs = 0L
+        lastWarnedMediaId = null
+        c.seekTo(rawIndex, 0L)
+        if (c.playbackState == Player.STATE_IDLE) {
+            c.prepare()
+        }
+        c.play()
+        syncPlayback()
+        savePlaybackState(positionOverrideMs = 0L)
+    }
+
+    fun moveQueueItem(fromIndex: Int, toIndex: Int) {
+        val c = controller ?: return
+        if (c.shuffleModeEnabled) return
+        val rawFrom = resolveControllerQueueIndex(fromIndex, c) ?: return
+        val rawTo = resolveControllerQueueIndex(toIndex, c) ?: return
+        val insertIndex = computeMediaItemMoveInsertionIndex(
+            queueSize = c.mediaItemCount,
+            currentIndex = c.currentMediaItemIndex,
+            fromIndex = rawFrom,
+            toIndex = rawTo,
+        ) ?: return
+        c.moveMediaItem(rawFrom, insertIndex)
+        syncPlayback()
+        savePlaybackState()
+    }
+
+    fun removeQueueItemAt(index: Int) {
+        val c = controller ?: return
+        val rawIndex = resolveControllerQueueIndex(index, c) ?: return
+        if (c.mediaItemCount <= 1 || rawIndex == c.currentMediaItemIndex) return
+        c.removeMediaItem(rawIndex)
+        syncPlayback()
+        savePlaybackState()
     }
 
     fun seekTo(positionMs: Long) {
