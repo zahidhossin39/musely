@@ -103,7 +103,7 @@ internal fun registerSkipTap(
     val normalizedDirection = if (direction < 0) -1 else 1
     val stepMs = skipStepMs(normalizedDirection, intervalSeconds)
     val canStack = shouldSingleTapStackSkip(current, normalizedDirection, nowMs, windowMs)
-    val totalDeltaMs = if (canStack) current.totalDeltaMs + stepMs else stepMs
+    val totalDeltaMs = if (current != null && canStack) current.totalDeltaMs + stepMs else stepMs
     val nextTick = (current?.tick ?: 0) + 1
     return SkipFeedbackState(
         direction = normalizedDirection,
