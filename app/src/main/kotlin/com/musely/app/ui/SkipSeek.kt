@@ -141,9 +141,9 @@ internal object SkipIntervalPrefs {
 @Composable
 internal fun rememberSkipIntervalSeconds(): State<Int> {
     val context = LocalContext.current
-    remember(context.applicationContext) {
-        SkipIntervalPrefs.init(context)
-        Unit
+    val appContext = context.applicationContext ?: context
+    SideEffect {
+        SkipIntervalPrefs.init(appContext)
     }
     return SkipIntervalPrefs.intervalSeconds.collectAsStateWithLifecycle()
 }
