@@ -93,9 +93,18 @@ class PlaybackService : MediaSessionService() {
         }
 
         override fun onIsPlayingChanged(isPlaying: Boolean) {
-            if (SleepTimerController.state.value.mode != SleepTimerMode.EndOfTrack) return
-            stopSleepTimerTicks()
-            if (isPlaying) {
+            val mode = SleepTimerController.state.value.mode
+            if (mode == SleepTimerMode.Off) return
+            if (!isPlaying) {
+                session?.player?.volume = 1f
+            }
+            if (mode == SleepTimerMode.EndOfTrack) {
+                stopSleepTimerTicks()
+                if (isPlaying) {
+                    onSleepTimerTick()
+                }
+            } else if (isPlaying) {
+                stopSleepTimerTicks()
                 onSleepTimerTick()
             }
         }
@@ -192,7 +201,11 @@ class PlaybackService : MediaSessionService() {
                     return
                 }
                 SleepTimerController.updateDurationRemaining(remainingMs)
-                player.volume = computeSleepTimerVolume(remainingMs, sleepState.fadeOutEnabled)
+                player.volume = if (player.isPlaying) {
+                    computeSleepTimerVolume(remainingMs, sleepState.fadeOutEnabled)
+                } else {
+                    1f
+                }
                 val nextDelayMs = when {
                     sleepState.fadeOutEnabled && remainingMs <= SLEEP_TIMER_FADE_MS ->
                         minOf(FADE_TICK_MS, remainingMs)
