@@ -5,10 +5,14 @@ import android.content.Context
 import android.content.Intent
 import android.graphics.Bitmap
 import android.net.Uri
+import android.os.Handler
+import android.os.Looper
+import android.os.SystemClock
 import androidx.annotation.OptIn
 import androidx.media3.common.AudioAttributes
 import androidx.media3.common.C
 import androidx.media3.common.MediaItem
+import androidx.media3.common.Player
 import androidx.media3.common.util.BitmapLoader
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.exoplayer.DefaultRenderersFactory
@@ -28,11 +32,81 @@ import java.util.concurrent.Executors
 class PlaybackService : MediaSessionService() {
 
     private var session: MediaSession? = null
+    private val sleepHandler = Handler(Looper.getMainLooper())
     private val artworkExecutor: ListeningExecutorService =
         MoreExecutors.listeningDecorator(Executors.newSingleThreadExecutor())
 
+    private val sleepTickRunnable = object : Runnable {
+        override fun run() {
+            onSleepTimerTick()
+        }
+    }
+
+    private val sleepTimerHost = object : SleepTimerController.Host {
+        override fun currentTrackId(): String? = session?.player?.currentMediaItem?.mediaId
+
+        override fun onTimerUpdated() {
+            stopSleepTimerTicks()
+            onSleepTimerTick()
+        }
+
+        override fun onTimerExtended() {
+            session?.player?.volume = 1f
+            stopSleepTimerTicks()
+            onSleepTimerTick()
+        }
+
+        override fun onTimerCanceled() {
+            stopSleepTimerTicks()
+            session?.player?.volume = 1f
+        }
+
+        override fun onFadeOutChanged(enabled: Boolean) {
+            if (!enabled) {
+                session?.player?.volume = 1f
+            }
+            if (SleepTimerController.state.value.mode != SleepTimerMode.Off) {
+                stopSleepTimerTicks()
+                onSleepTimerTick()
+            }
+        }
+    }
+
+    private val sleepPlayerListener = object : Player.Listener {
+        override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
+            val sleepState = SleepTimerController.state.value
+            if (sleepState.mode != SleepTimerMode.EndOfTrack) return
+            val player = session?.player ?: return
+            if (shouldPauseForEndOfTrack(sleepState.mode, reason)) {
+                finishSleepTimer(player, pausePlayback = true)
+            } else {
+                SleepTimerController.updateTargetTrackId(mediaItem?.mediaId)
+                player.volume = 1f
+                stopSleepTimerTicks()
+                onSleepTimerTick()
+            }
+        }
+
+        override fun onPlaybackStateChanged(playbackState: Int) {
+            if (playbackState == Player.STATE_ENDED &&
+                SleepTimerController.state.value.mode == SleepTimerMode.EndOfTrack
+            ) {
+                session?.player?.let { finishSleepTimer(it, pausePlayback = true) }
+            }
+        }
+
+        override fun onIsPlayingChanged(isPlaying: Boolean) {
+            if (SleepTimerController.state.value.mode != SleepTimerMode.EndOfTrack) return
+            stopSleepTimerTicks()
+            if (isPlaying) {
+                onSleepTimerTick()
+            }
+        }
+    }
+
     override fun onCreate() {
         super.onCreate()
+        SleepTimerController.init(applicationContext)
         // Enable both audio and video pipelines with decoder fallback for local media containers.
         val renderers = DefaultRenderersFactory(this)
             .setEnableDecoderFallback(true)
@@ -54,6 +128,8 @@ class PlaybackService : MediaSessionService() {
             .setTrackTypeDisabled(C.TRACK_TYPE_VIDEO, true)
             .build()
 
+        player.addListener(sleepPlayerListener)
+
         val openApp = PendingIntent.getActivity(
             this, 0,
             Intent(this, MainActivity::class.java),
@@ -64,6 +140,7 @@ class PlaybackService : MediaSessionService() {
             .setCallback(SessionCallback())
             .setBitmapLoader(CoverBitmapLoader(applicationContext, artworkExecutor))
             .build()
+        SleepTimerController.attachHost(sleepTimerHost)
     }
 
     override fun onGetSession(controllerInfo: MediaSession.ControllerInfo): MediaSession? = session
@@ -74,13 +151,86 @@ class PlaybackService : MediaSessionService() {
     }
 
     override fun onDestroy() {
+        stopSleepTimerTicks()
+        SleepTimerController.detachHost(sleepTimerHost)
+        SleepTimerController.clearActiveTimer()
         session?.run {
+            player.removeListener(sleepPlayerListener)
+            player.volume = 1f
             player.release()
             release()
         }
         session = null
         artworkExecutor.shutdownNow()
         super.onDestroy()
+    }
+
+    private fun stopSleepTimerTicks() {
+        sleepHandler.removeCallbacks(sleepTickRunnable)
+    }
+
+    private fun finishSleepTimer(player: Player, pausePlayback: Boolean) {
+        stopSleepTimerTicks()
+        if (pausePlayback) {
+            player.pause()
+        }
+        player.volume = 1f
+        SleepTimerController.clearActiveTimer()
+    }
+
+    private fun onSleepTimerTick() {
+        val player = session?.player ?: return
+        val sleepState = SleepTimerController.state.value
+        when (sleepState.mode) {
+            SleepTimerMode.Off -> {
+                stopSleepTimerTicks()
+                player.volume = 1f
+            }
+
+            SleepTimerMode.Duration -> {
+                val now = SystemClock.elapsedRealtime()
+                val remainingMs = (sleepState.endAtElapsedMs - now).coerceAtLeast(0L)
+                if (remainingMs <= 0L) {
+                    finishSleepTimer(player, pausePlayback = true)
+                    return
+                }
+                SleepTimerController.updateDurationRemaining(remainingMs)
+                player.volume = computeSleepTimerVolume(remainingMs, sleepState.fadeOutEnabled)
+                val nextDelayMs = when {
+                    sleepState.fadeOutEnabled && remainingMs <= SLEEP_TIMER_FADE_MS ->
+                        minOf(FADE_TICK_MS, remainingMs)
+                    sleepState.fadeOutEnabled ->
+                        minOf(IDLE_TICK_MS, remainingMs - SLEEP_TIMER_FADE_MS)
+                    else ->
+                        minOf(IDLE_TICK_MS, remainingMs)
+                }.coerceAtLeast(MIN_TICK_MS)
+                sleepHandler.postDelayed(sleepTickRunnable, nextDelayMs)
+            }
+
+            SleepTimerMode.EndOfTrack -> {
+                if (sleepState.fadeOutEnabled && player.isPlaying && player.duration > 0L) {
+                    val trackRemainingMs = (player.duration - player.currentPosition).coerceAtLeast(0L)
+                    player.volume = computeSleepTimerVolume(trackRemainingMs, fadeOutEnabled = true)
+                    val nextDelayMs = if (trackRemainingMs <= SLEEP_TIMER_FADE_MS) {
+                        FADE_TICK_MS
+                    } else {
+                        minOf(IDLE_TICK_MS, trackRemainingMs - SLEEP_TIMER_FADE_MS).coerceAtLeast(MIN_TICK_MS)
+                    }
+                    sleepHandler.postDelayed(sleepTickRunnable, nextDelayMs)
+                } else {
+                    player.volume = 1f
+                    if (player.isPlaying) {
+                        sleepHandler.postDelayed(sleepTickRunnable, IDLE_TICK_MS)
+                    }
+                }
+            }
+        }
+    }
+
+    companion object {
+        private const val FADE_TICK_MS = 250L
+        private const val IDLE_TICK_MS = 1_000L
+        private const val MIN_TICK_MS = 50L
     }
 
     private class CoverBitmapLoader(
