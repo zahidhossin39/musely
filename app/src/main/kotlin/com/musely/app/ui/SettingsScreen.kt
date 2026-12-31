@@ -33,6 +33,7 @@ import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.musely.app.InAppUpdater
 import com.musely.app.MainViewModel
 import com.musely.app.R
 import com.musely.app.download.DownloadFormat
@@ -54,6 +55,7 @@ internal fun SettingsScreen(
     onOpenSystemSettings: () -> Unit,
 ) {
     val updateStatus by vm.updateStatus.collectAsStateWithLifecycle()
+    val installState by InAppUpdater.state.collectAsStateWithLifecycle()
     val hiddenSongs by vm.hiddenSongs.collectAsStateWithLifecycle()
     val defaultFormat by downloads.defaultFormat.collectAsStateWithLifecycle()
     val videoQuality by downloads.videoQuality.collectAsStateWithLifecycle()
@@ -76,7 +78,15 @@ internal fun SettingsScreen(
             UpdateCard(
                 installedVersion = vm.installedVersion,
                 status = updateStatus,
-                onCheckAgain = vm::checkForUpdatesManually,
+                installState = installState,
+                onCheckAgain = {
+                    InAppUpdater.clearError()
+                    vm.checkForUpdatesManually()
+                },
+                onStartUpdate = { info -> InAppUpdater.startUpdate(context, info) },
+                onCancelUpdate = InAppUpdater::cancel,
+                onOpenPermissionSettings = { InAppUpdater.openInstallPermissionSettings(context) },
+                onRetryInstall = { info, fileName -> InAppUpdater.retryInstall(context, info, fileName) },
                 onOpenUrl = openUrl,
                 modifier = Modifier.padding(horizontal = ItemInset),
             )
