@@ -27,6 +27,7 @@ import com.musely.app.ui.computeMediaItemMoveInsertionIndex
 import java.lang.ref.WeakReference
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -115,6 +116,10 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     private val playbackStateStore = PlaybackStateStore(app)
     private var savedPlaybackState: SavedPlaybackState = playbackStateStore.load()
     private var lastSavedState: SavedPlaybackState? = null
+    private val pendingStateSaves = Channel<Pair<Long, SavedPlaybackState>>(Channel.CONFLATED)
+    private val savedWriteLock = Any()
+    private var nextSaveSeq: Long = 0L
+    private var lastCommittedSaveSeq: Long = 0L
     private val _userState = MutableStateFlow(store.loadState())
 
     private val _allSongs = MutableStateFlow<List<Song>>(emptyList())
@@ -216,6 +221,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     private var videoScanSucceeded: Boolean = false
     private var pendingRestoredTrackId: Long? = null
     private var pendingRestoredPositionMs: Long = 0L
+    private var preservedUnpermittedSavedState: SavedPlaybackState? = null
 
     internal object PlaybackMessages {
         fun videoTrackAudioWarning(
@@ -365,6 +371,11 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     init {
+        viewModelScope.launch(Dispatchers.IO) {
+            for ((seq, state) in pendingStateSaves) {
+                commitPlaybackState(seq, state)
+            }
+        }
         val token = SessionToken(app, ComponentName(app, PlaybackService::class.java))
         controllerFuture = MediaController.Builder(app, token).buildAsync()
         controllerFuture.addListener({
@@ -647,10 +658,12 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             availableTracksById = songsById,
             hiddenIds = _userState.value.hiddenSongIds,
         )
+        val missingPermissionForSavedTracks = hasMissingPermissionForSavedTracks(
+            savedQueueTrackIds = savedPlaybackState.queueTrackIds,
+            canReadAudio = canReadAudio,
+            canReadVideos = canReadVideos,
+        )
         if (!plan.hasQueue) {
-            val missingPermissionForSavedTracks =
-                (!canReadAudio && savedPlaybackState.queueTrackIds.any { !isVideoTrackId(it) }) ||
-                    (!canReadVideos && savedPlaybackState.queueTrackIds.any(::isVideoTrackId))
             if (!missingPermissionForSavedTracks) {
                 restoreCompleted = true
             }
@@ -661,6 +674,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         isApplyingRestore = true
         try {
             restoreCompleted = true
+            preservedUnpermittedSavedState = if (missingPermissionForSavedTracks) savedPlaybackState else null
             pendingRestoredTrackId = currentTrack.id
             pendingRestoredPositionMs = plan.positionMs
             if (!userChangedVideoMode) {
@@ -709,14 +723,18 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         repeatModeOverride: Int? = null,
         videoModeOverride: VideoPlaybackMode? = null,
         positionOverrideMs: Long? = null,
+        flushImmediately: Boolean = false,
     ) {
         if (!restoreCompleted || isApplyingRestore) return
         val c = controller ?: return
         val queueIds = (0 until c.mediaItemCount)
             .mapNotNull { c.getMediaItemAt(it).mediaId.toLongOrNull() }
-            .distinct()
+        val rawCurrentIndex = c.currentMediaItemIndex.takeIf { it in 0 until c.mediaItemCount }
         val rawCurrentId = c.currentMediaItem?.mediaId?.toLongOrNull()
         val currentId = rawCurrentId?.takeIf { it in queueIds }
+        val savedQueueIndex = rawCurrentIndex?.takeIf {
+            currentId != null && queueIds.getOrNull(it) == currentId
+        }
         val positionMs = when {
             currentId == null -> 0L
             positionOverrideMs != null -> positionOverrideMs.coerceAtLeast(0L)
@@ -724,22 +742,49 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                 pendingRestoredPositionMs.coerceAtLeast(0L)
             else -> c.currentPosition.coerceAtLeast(0L)
         }
-        val snapshot = SavedPlaybackState(
-            queueTrackIds = queueIds,
-            currentTrackId = currentId,
-            positionMs = positionMs,
-            shuffleEnabled = shuffleOverride ?: c.shuffleModeEnabled,
-            repeatMode = sanitizeRepeatMode(repeatModeOverride ?: c.repeatMode),
-            videoMode = videoModeOverride ?: videoMode,
-        )
+        val preserved = preservedUnpermittedSavedState
+        val snapshot = if (preserved != null) {
+            // Keep unpermitted tracks intact until permission returns or the user replaces/edits the queue.
+            preserved.copy(
+                shuffleEnabled = shuffleOverride ?: c.shuffleModeEnabled,
+                repeatMode = sanitizeRepeatMode(repeatModeOverride ?: c.repeatMode),
+                videoMode = videoModeOverride ?: videoMode,
+            )
+        } else {
+            SavedPlaybackState(
+                queueTrackIds = queueIds,
+                currentTrackId = currentId,
+                currentQueueIndex = savedQueueIndex,
+                positionMs = positionMs,
+                shuffleEnabled = shuffleOverride ?: c.shuffleModeEnabled,
+                repeatMode = sanitizeRepeatMode(repeatModeOverride ?: c.repeatMode),
+                videoMode = videoModeOverride ?: videoMode,
+            )
+        }
+        if (preserved != null) {
+            preservedUnpermittedSavedState = snapshot
+        }
         savedPlaybackState = snapshot
-        writePlaybackState(snapshot)
+        writePlaybackState(snapshot, flushImmediately = flushImmediately)
     }
 
-    private fun writePlaybackState(state: SavedPlaybackState) {
+    private fun writePlaybackState(state: SavedPlaybackState, flushImmediately: Boolean = false) {
         if (state == lastSavedState) return
         lastSavedState = state
-        playbackStateStore.save(state)
+        val seq = ++nextSaveSeq
+        if (flushImmediately) {
+            commitPlaybackState(seq, state)
+        } else {
+            pendingStateSaves.trySend(seq to state)
+        }
+    }
+
+    private fun commitPlaybackState(seq: Long, state: SavedPlaybackState) {
+        synchronized(savedWriteLock) {
+            if (seq < lastCommittedSaveSeq) return
+            lastCommittedSaveSeq = seq
+            playbackStateStore.save(state)
+        }
     }
 
     private fun updatePeriodicSaveLoop(isPlaying: Boolean) {
@@ -884,6 +929,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         val c = controller ?: return
         val target = queue[index]
         restoreCompleted = true
+        preservedUnpermittedSavedState = null
         pendingRestoredTrackId = null
         pendingRestoredPositionMs = 0L
         lastWarnedMediaId = null
@@ -984,6 +1030,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             toIndex = rawTo,
         ) ?: return
         c.moveMediaItem(rawFrom, insertIndex)
+        preservedUnpermittedSavedState = null
         syncPlayback()
         savePlaybackState()
     }
@@ -993,6 +1040,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         val rawIndex = resolveControllerQueueIndex(index, c) ?: return
         if (c.mediaItemCount <= 1 || rawIndex == c.currentMediaItemIndex) return
         c.removeMediaItem(rawIndex)
+        preservedUnpermittedSavedState = null
         syncPlayback()
         savePlaybackState()
     }
@@ -1053,7 +1101,8 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     override fun onCleared() {
         periodicSaveJob?.cancel()
         periodicSaveJob = null
-        savePlaybackState()
+        savePlaybackState(flushImmediately = true)
+        pendingStateSaves.close()
         getApplication<Application>().contentResolver.unregisterContentObserver(observer)
         isPlayerVisible = false
         attachedTextureView = null

@@ -13,6 +13,7 @@ internal const val KEY_PLAYBACK_STATE_JSON = "saved_playback_state_json"
 data class SavedPlaybackState(
     val queueTrackIds: List<Long> = emptyList(),
     val currentTrackId: Long? = null,
+    val currentQueueIndex: Int? = null,
     val positionMs: Long = 0L,
     val shuffleEnabled: Boolean = false,
     val repeatMode: Int = Player.REPEAT_MODE_OFF,
@@ -57,7 +58,7 @@ fun encodePlaybackStateJson(state: SavedPlaybackState): String {
     root.put("version", PLAYBACK_STATE_JSON_VERSION)
 
     val queueKeys = JSONArray()
-    for (trackId in state.queueTrackIds.distinct()) {
+    for (trackId in state.queueTrackIds) {
         queueKeys.put(encodeTrackKey(trackId))
     }
     root.put("queueTrackKeys", queueKeys)
@@ -66,6 +67,13 @@ fun encodePlaybackStateJson(state: SavedPlaybackState): String {
         root.put("currentTrackKey", encodeTrackKey(state.currentTrackId))
     } else {
         root.put("currentTrackKey", JSONObject.NULL)
+    }
+
+    val safeIndex = state.currentQueueIndex?.takeIf { it >= 0 && it in state.queueTrackIds.indices }
+    if (safeIndex != null) {
+        root.put("currentQueueIndex", safeIndex)
+    } else {
+        root.put("currentQueueIndex", JSONObject.NULL)
     }
 
     root.put("positionMs", state.positionMs.coerceAtLeast(0L))
@@ -85,6 +93,17 @@ fun decodePlaybackStateJson(raw: String): SavedPlaybackState {
         val root = JSONObject(raw)
         val queueTrackIds = parseTrackKeys(root.optJSONArray("queueTrackKeys"))
         val currentTrackId = decodeTrackKeyValue(root.opt("currentTrackKey"))
+        val rawIndex = if (root.isNull("currentQueueIndex")) {
+            null
+        } else {
+            when (val value = root.opt("currentQueueIndex")) {
+                is Int -> value.takeIf { it >= 0 && it in queueTrackIds.indices }
+                is Long -> value.takeIf { it in 0L..queueTrackIds.lastIndex.toLong() }?.toInt()
+                is Short -> value.toInt().takeIf { it >= 0 && it in queueTrackIds.indices }
+                is Byte -> value.toInt().takeIf { it >= 0 && it in queueTrackIds.indices }
+                else -> null
+            }
+        }
         val positionMs = root.optLong("positionMs", 0L).coerceAtLeast(0L)
         val shuffleEnabled = root.optBoolean("shuffleEnabled", false)
         val repeatMode = sanitizeRepeatMode(root.optInt("repeatMode", Player.REPEAT_MODE_OFF))
@@ -93,6 +112,7 @@ fun decodePlaybackStateJson(raw: String): SavedPlaybackState {
         SavedPlaybackState(
             queueTrackIds = queueTrackIds,
             currentTrackId = currentTrackId,
+            currentQueueIndex = rawIndex,
             positionMs = positionMs,
             shuffleEnabled = shuffleEnabled,
             repeatMode = repeatMode,
@@ -112,7 +132,7 @@ private fun parseTrackKeys(array: JSONArray?): List<Long> {
             result += id
         }
     }
-    return result.distinct()
+    return result
 }
 
 private fun decodeTrackKeyValue(value: Any?): Long? = when (value) {
@@ -123,6 +143,14 @@ private fun decodeTrackKeyValue(value: Any?): Long? = when (value) {
     is Byte -> value.toLong().takeIf { it >= 0L }
     else -> null
 }
+
+internal fun hasMissingPermissionForSavedTracks(
+    savedQueueTrackIds: List<Long>,
+    canReadAudio: Boolean,
+    canReadVideos: Boolean,
+): Boolean =
+    (!canReadAudio && savedQueueTrackIds.any { !isVideoTrackId(it) }) ||
+        (!canReadVideos && savedQueueTrackIds.any(::isVideoTrackId))
 
 /**
  * Returns true when queue restoration should wait for a pending or failed media scan rather than
@@ -162,12 +190,18 @@ internal fun resolveRestoredPlayback(
     hiddenIds: Set<Long>,
 ): PlaybackRestorePlan {
     val safeRepeatMode = sanitizeRepeatMode(saved.repeatMode)
-    val survivingTracks = saved.queueTrackIds
-        .asSequence()
-        .distinct()
-        .filterNot { it in hiddenIds }
-        .mapNotNull { availableTracksById[it] }
-        .toList()
+    val survivingTracks = ArrayList<Song>(saved.queueTrackIds.size)
+    var matchedByIndex = -1
+    for ((rawIndex, trackId) in saved.queueTrackIds.withIndex()) {
+        if (trackId in hiddenIds) continue
+        val track = availableTracksById[trackId] ?: continue
+        if (rawIndex == saved.currentQueueIndex &&
+            (saved.currentTrackId == null || saved.currentTrackId == trackId)
+        ) {
+            matchedByIndex = survivingTracks.size
+        }
+        survivingTracks += track
+    }
 
     if (survivingTracks.isEmpty()) {
         return PlaybackRestorePlan(
@@ -180,9 +214,13 @@ internal fun resolveRestoredPlayback(
         )
     }
 
-    val matchedIndex = saved.currentTrackId?.let { targetId ->
-        survivingTracks.indexOfFirst { it.id == targetId }
-    } ?: -1
+    val matchedIndex = when {
+        matchedByIndex >= 0 -> matchedByIndex
+        saved.currentQueueIndex == null -> saved.currentTrackId?.let { targetId ->
+            survivingTracks.indexOfFirst { it.id == targetId }
+        } ?: -1
+        else -> -1
+    }
 
     return if (matchedIndex >= 0) {
         val track = survivingTracks[matchedIndex]

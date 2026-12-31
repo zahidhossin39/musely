@@ -1,5 +1,6 @@
 package com.musely.app.ui
 
+import android.os.SystemClock
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.core.Spring
@@ -174,6 +175,22 @@ fun NowPlayingScreen(vm: MainViewModel, songActions: SongActionsUi, onClose: () 
                                 .fillMaxSize()
                                 .pointerInput(song.id) {
                                     detectTapGestures(
+                                        onTap = { offset ->
+                                            val direction = if (offset.x < size.width / 2f) -1 else 1
+                                            if (shouldSingleTapStackSkip(
+                                                    current = skipFeedbackState.value,
+                                                    direction = direction,
+                                                    nowMs = SystemClock.elapsedRealtime(),
+                                                )
+                                            ) {
+                                                performSkipTap(
+                                                    feedbackState = skipFeedbackState,
+                                                    direction = direction,
+                                                    intervalSeconds = latestSkipIntervalSeconds,
+                                                    seekBy = vm::seekBy,
+                                                )
+                                            }
+                                        },
                                         onDoubleTap = { offset ->
                                             val direction = if (offset.x < size.width / 2f) -1 else 1
                                             performSkipTap(

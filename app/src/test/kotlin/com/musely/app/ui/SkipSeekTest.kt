@@ -154,4 +154,15 @@ class SkipSeekTest {
         assertEquals("+20s", formatSkipBadge(20_000L))
         assertEquals("+60s", formatSkipBadge(60_000L))
     }
+
+    @Test
+    fun shouldSingleTapStackSkip_onlyStacksOnSameActiveSideWithinWindow() {
+        val activeForward = registerSkipTap(current = null, direction = 1, intervalSeconds = 10, nowMs = 1_000L)
+        assertEquals(false, shouldSingleTapStackSkip(null, direction = 1, nowMs = 1_000L))
+        assertEquals(true, shouldSingleTapStackSkip(activeForward, direction = 1, nowMs = 1_500L))
+        assertEquals(true, shouldSingleTapStackSkip(activeForward, direction = 1, nowMs = 1_000L + SKIP_STACK_WINDOW_MS))
+        assertEquals(false, shouldSingleTapStackSkip(activeForward, direction = -1, nowMs = 1_500L))
+        assertEquals(false, shouldSingleTapStackSkip(activeForward, direction = 1, nowMs = 1_000L + SKIP_STACK_WINDOW_MS + 1L))
+        assertEquals(false, shouldSingleTapStackSkip(activeForward, direction = 1, nowMs = 999L))
+    }
 }
