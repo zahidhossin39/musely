@@ -56,6 +56,7 @@ data class PlaybackState(
 
 private const val UPDATER_PREFS_NAME = "musely_updater_prefs"
 private const val KEY_LAST_UPDATE_CHECK_MS = "last_update_check_ms"
+private const val PERIODIC_SAVE_INTERVAL_MS = 10_000L
 
 /**
  * Maps drag-and-drop indices from a hidden-filtered [visibleSongIds] list into raw indices
@@ -108,6 +109,9 @@ internal fun resolveUpdateStatusAfterCheck(
 class MainViewModel(app: Application) : AndroidViewModel(app) {
 
     private val store = PlaylistStore.shared(app)
+    private val playbackStateStore = PlaybackStateStore(app)
+    private var savedPlaybackState: SavedPlaybackState = playbackStateStore.load()
+    private var lastSavedState: SavedPlaybackState? = null
     private val _userState = MutableStateFlow(store.loadState())
 
     private val _allSongs = MutableStateFlow<List<Song>>(emptyList())
@@ -165,7 +169,13 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         .flowOn(Dispatchers.Default)
         .stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
 
-    private val _playback = MutableStateFlow(PlaybackState())
+    private val _playback = MutableStateFlow(
+        PlaybackState(
+            shuffle = savedPlaybackState.shuffleEnabled,
+            repeatMode = sanitizeRepeatMode(savedPlaybackState.repeatMode),
+            videoMode = savedPlaybackState.videoMode,
+        ),
+    )
     val playback: StateFlow<PlaybackState> = _playback
 
     private val _playbackMessages = MutableSharedFlow<String>(extraBufferCapacity = 4)
@@ -185,13 +195,23 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     private var controller: MediaController? = null
     private val controllerFuture: ListenableFuture<MediaController>
     private var loadJob: Job? = null
+    private var periodicSaveJob: Job? = null
     private var lastWarnedMediaId: String? = null
-    private var videoMode: VideoPlaybackMode = VideoPlaybackMode.Video
+    private var videoMode: VideoPlaybackMode = savedPlaybackState.videoMode
     private var isPlayerVisible: Boolean = false
     private var isAppInForeground: Boolean = true
     private var videoDimensions: VideoDimensions = VideoDimensions()
     private var videoFrameRendered: Boolean = false
     private var attachedTextureView: WeakReference<TextureView>? = null
+    private var modesRestored: Boolean = false
+    private var restoreCompleted: Boolean = false
+    private var isApplyingRestore: Boolean = false
+    private var userChangedVideoMode: Boolean = false
+    private var libraryScanAttempted: Boolean = false
+    private var audioScanSucceeded: Boolean = false
+    private var videoScanSucceeded: Boolean = false
+    private var pendingRestoredTrackId: Long? = null
+    private var pendingRestoredPositionMs: Long = 0L
 
     internal object PlaybackMessages {
         fun videoTrackAudioWarning(
@@ -220,15 +240,61 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         override fun onEvents(player: Player, events: Player.Events) = syncPlayback()
 
         override fun onMediaItemTransition(
-            mediaItem: androidx.media3.common.MediaItem?,
+            mediaItem: MediaItem?,
             reason: Int,
         ) {
             if (mediaItem?.mediaId != lastWarnedMediaId) {
                 lastWarnedMediaId = null
             }
+            val newTrackId = mediaItem?.mediaId?.toLongOrNull()
+            if (pendingRestoredTrackId != null && newTrackId != pendingRestoredTrackId) {
+                pendingRestoredTrackId = null
+                pendingRestoredPositionMs = 0L
+            }
             videoFrameRendered = false
             videoDimensions = VideoDimensions()
             applyVideoRenderingState()
+            syncPlayback()
+            if (restoreCompleted && !isApplyingRestore &&
+                reason != Player.MEDIA_ITEM_TRANSITION_REASON_PLAYLIST_CHANGED
+            ) {
+                savePlaybackState()
+            }
+        }
+
+        override fun onIsPlayingChanged(isPlaying: Boolean) {
+            if (isPlaying) {
+                pendingRestoredTrackId = null
+                pendingRestoredPositionMs = 0L
+            }
+            updatePeriodicSaveLoop(isPlaying)
+            if (!isPlaying && restoreCompleted && !isApplyingRestore) {
+                savePlaybackState()
+            }
+            syncPlayback()
+        }
+
+        override fun onPlayWhenReadyChanged(playWhenReady: Boolean, reason: Int) {
+            if (playWhenReady) {
+                pendingRestoredTrackId = null
+                pendingRestoredPositionMs = 0L
+            } else if (restoreCompleted && !isApplyingRestore) {
+                savePlaybackState()
+            }
+            syncPlayback()
+        }
+
+        override fun onShuffleModeEnabledChanged(shuffleModeEnabled: Boolean) {
+            if (restoreCompleted && !isApplyingRestore) {
+                savePlaybackState(shuffleOverride = shuffleModeEnabled)
+            }
+            syncPlayback()
+        }
+
+        override fun onRepeatModeChanged(repeatMode: Int) {
+            if (restoreCompleted && !isApplyingRestore) {
+                savePlaybackState(repeatModeOverride = repeatMode)
+            }
             syncPlayback()
         }
 
@@ -309,9 +375,24 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                         pixelWidthHeightRatio = size.pixelWidthHeightRatio,
                     )
                 }
+                if (c.mediaItemCount == 0) {
+                    if (!modesRestored) {
+                        modesRestored = true
+                        c.shuffleModeEnabled = savedPlaybackState.shuffleEnabled
+                        c.repeatMode = sanitizeRepeatMode(savedPlaybackState.repeatMode)
+                    }
+                    applyVideoRenderingState()
+                    syncPlayback()
+                    maybeRestoreQueue()
+                } else {
+                    // An active PlaybackService already owns the queue and modes.
+                    modesRestored = true
+                    restoreCompleted = true
+                    applyVideoRenderingState()
+                    syncPlayback()
+                    updatePeriodicSaveLoop(c.isPlaying)
+                }
             }
-            applyVideoRenderingState()
-            syncPlayback()
         }, ContextCompat.getMainExecutor(app))
         app.contentResolver.registerContentObserver(
             MediaStore.Audio.Media.EXTERNAL_CONTENT_URI, true, observer,
@@ -369,9 +450,13 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             _allSongs.value = audioList
             _allVideos.value = videoList
             refreshUserState()
+            audioScanSucceeded = canReadAudio && audioResult.isSuccess
+            videoScanSucceeded = canReadVideos && videoResult.isSuccess
+            libraryScanAttempted = true
             _loaded.value = true
             applyVideoRenderingState()
             syncPlayback()
+            maybeRestoreQueue()
         }
     }
 
@@ -520,10 +605,152 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         val mediaIds = (0 until c.mediaItemCount).map { c.getMediaItemAt(it).mediaId }
         val indices = findMatchingQueueIndicesDescending(mediaIds, songId)
         if (indices.isEmpty()) return
+        if (pendingRestoredTrackId == songId) {
+            pendingRestoredTrackId = null
+            pendingRestoredPositionMs = 0L
+        }
         for (index in indices) {
             c.removeMediaItem(index)
         }
         syncPlayback()
+        savePlaybackState()
+    }
+
+    private fun maybeRestoreQueue() {
+        if (restoreCompleted) return
+        val c = controller ?: return
+        if (c.mediaItemCount > 0) {
+            restoreCompleted = true
+            updatePeriodicSaveLoop(c.isPlaying)
+            return
+        }
+        val app = getApplication<Application>()
+        val canReadAudio = hasAudioAccess(app)
+        val canReadVideos = hasVideoAccess(app)
+        if (shouldDeferPlaybackRestore(
+                savedQueueTrackIds = savedPlaybackState.queueTrackIds,
+                canReadAudio = canReadAudio,
+                canReadVideos = canReadVideos,
+                audioScanSucceeded = audioScanSucceeded,
+                videoScanSucceeded = videoScanSucceeded,
+                libraryScanAttempted = libraryScanAttempted,
+            )
+        ) {
+            return
+        }
+        val plan = resolveRestoredPlayback(
+            saved = savedPlaybackState,
+            availableTracksById = songsById,
+            hiddenIds = _userState.value.hiddenSongIds,
+        )
+        if (!plan.hasQueue) {
+            val missingPermissionForSavedTracks =
+                (!canReadAudio && savedPlaybackState.queueTrackIds.any { !isVideoTrackId(it) }) ||
+                    (!canReadVideos && savedPlaybackState.queueTrackIds.any(::isVideoTrackId))
+            if (!missingPermissionForSavedTracks) {
+                restoreCompleted = true
+            }
+            return
+        }
+
+        val currentTrack = plan.queueTracks[plan.currentIndex]
+        isApplyingRestore = true
+        try {
+            restoreCompleted = true
+            pendingRestoredTrackId = currentTrack.id
+            pendingRestoredPositionMs = plan.positionMs
+            if (!userChangedVideoMode) {
+                videoMode = plan.videoMode
+            }
+            videoFrameRendered = false
+            videoDimensions = VideoDimensions()
+            c.playWhenReady = false
+            c.setMediaItems(
+                plan.queueTracks.map { it.toMediaItem() },
+                plan.currentIndex,
+                plan.positionMs,
+            )
+            applyVideoRenderingState()
+            c.prepare()
+        } finally {
+            isApplyingRestore = false
+        }
+        syncPlayback()
+    }
+
+    private fun persistExplicitModeChange(
+        shuffleEnabled: Boolean? = null,
+        repeatMode: Int? = null,
+        videoMode: VideoPlaybackMode? = null,
+    ) {
+        val nextSaved = savedPlaybackState.copy(
+            shuffleEnabled = shuffleEnabled ?: savedPlaybackState.shuffleEnabled,
+            repeatMode = sanitizeRepeatMode(repeatMode ?: savedPlaybackState.repeatMode),
+            videoMode = videoMode ?: savedPlaybackState.videoMode,
+        )
+        savedPlaybackState = nextSaved
+        if (!restoreCompleted) {
+            writePlaybackState(nextSaved)
+        } else {
+            savePlaybackState(
+                shuffleOverride = shuffleEnabled,
+                repeatModeOverride = repeatMode,
+                videoModeOverride = videoMode,
+            )
+        }
+    }
+
+    private fun savePlaybackState(
+        shuffleOverride: Boolean? = null,
+        repeatModeOverride: Int? = null,
+        videoModeOverride: VideoPlaybackMode? = null,
+        positionOverrideMs: Long? = null,
+    ) {
+        if (!restoreCompleted || isApplyingRestore) return
+        val c = controller ?: return
+        val queueIds = (0 until c.mediaItemCount)
+            .mapNotNull { c.getMediaItemAt(it).mediaId.toLongOrNull() }
+            .distinct()
+        val rawCurrentId = c.currentMediaItem?.mediaId?.toLongOrNull()
+        val currentId = rawCurrentId?.takeIf { it in queueIds }
+        val positionMs = when {
+            currentId == null -> 0L
+            positionOverrideMs != null -> positionOverrideMs.coerceAtLeast(0L)
+            pendingRestoredTrackId != null && currentId == pendingRestoredTrackId ->
+                pendingRestoredPositionMs.coerceAtLeast(0L)
+            else -> c.currentPosition.coerceAtLeast(0L)
+        }
+        val snapshot = SavedPlaybackState(
+            queueTrackIds = queueIds,
+            currentTrackId = currentId,
+            positionMs = positionMs,
+            shuffleEnabled = shuffleOverride ?: c.shuffleModeEnabled,
+            repeatMode = sanitizeRepeatMode(repeatModeOverride ?: c.repeatMode),
+            videoMode = videoModeOverride ?: videoMode,
+        )
+        savedPlaybackState = snapshot
+        writePlaybackState(snapshot)
+    }
+
+    private fun writePlaybackState(state: SavedPlaybackState) {
+        if (state == lastSavedState) return
+        lastSavedState = state
+        playbackStateStore.save(state)
+    }
+
+    private fun updatePeriodicSaveLoop(isPlaying: Boolean) {
+        if (isPlaying) {
+            if (periodicSaveJob?.isActive == true) return
+            periodicSaveJob = viewModelScope.launch {
+                while (true) {
+                    delay(PERIODIC_SAVE_INTERVAL_MS)
+                    savePlaybackState()
+                }
+            }
+        } else {
+            periodicSaveJob?.cancel()
+            periodicSaveJob = null
+        }
     }
 
     private fun syncPlayback() {
@@ -579,6 +806,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun setVideoMode(mode: VideoPlaybackMode) {
+        userChangedVideoMode = true
         if (videoMode == mode) return
         videoMode = mode
         if (mode == VideoPlaybackMode.AudioOnly) {
@@ -587,6 +815,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         }
         applyVideoRenderingState()
         syncPlayback()
+        persistExplicitModeChange(videoMode = mode)
     }
 
     fun setPlayerVisible(visible: Boolean) {
@@ -599,6 +828,9 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     fun setAppInForeground(inForeground: Boolean) {
         if (isAppInForeground == inForeground) return
         isAppInForeground = inForeground
+        if (!inForeground) {
+            savePlaybackState()
+        }
         applyVideoRenderingState()
         syncPlayback()
     }
@@ -626,8 +858,12 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         if (queue.isEmpty() || index !in queue.indices) return
         val c = controller ?: return
         val target = queue[index]
+        restoreCompleted = true
+        pendingRestoredTrackId = null
+        pendingRestoredPositionMs = 0L
         lastWarnedMediaId = null
         if (target.isVideo) {
+            userChangedVideoMode = true
             videoMode = VideoPlaybackMode.Video
             videoFrameRendered = false
             videoDimensions = VideoDimensions()
@@ -638,6 +874,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         c.prepare()
         c.play()
         syncPlayback()
+        savePlaybackState(positionOverrideMs = 0L)
     }
 
     /** Plays [queue] in order from the top, turning shuffle off. */
@@ -662,6 +899,8 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             when (c.playbackState) {
                 Player.STATE_ENDED -> {
                     lastWarnedMediaId = null
+                    pendingRestoredTrackId = null
+                    pendingRestoredPositionMs = 0L
                     c.seekTo(0)
                     c.play()
                 }
@@ -675,35 +914,77 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
-    fun next() { controller?.seekToNextMediaItem() }
+    fun next() {
+        val c = controller ?: return
+        pendingRestoredTrackId = null
+        pendingRestoredPositionMs = 0L
+        c.seekToNextMediaItem()
+    }
 
-    fun previous() { controller?.seekToPrevious() }
+    fun previous() {
+        val c = controller ?: return
+        pendingRestoredTrackId = null
+        pendingRestoredPositionMs = 0L
+        c.seekToPrevious()
+    }
 
-    fun seekTo(positionMs: Long) { controller?.seekTo(positionMs) }
+    fun seekTo(positionMs: Long) {
+        val c = controller ?: return
+        val duration = c.duration.coerceAtLeast(0L)
+        val target = clampedSeekPosition(0L, positionMs, duration)
+        pendingRestoredTrackId = null
+        pendingRestoredPositionMs = 0L
+        c.seekTo(target)
+        savePlaybackState(positionOverrideMs = target)
+    }
 
     fun seekBy(deltaMs: Long) {
         val c = controller ?: return
+        val currentId = c.currentMediaItem?.mediaId?.toLongOrNull()
+        val basePosition = if (pendingRestoredTrackId != null && currentId == pendingRestoredTrackId) {
+            pendingRestoredPositionMs
+        } else {
+            c.currentPosition
+        }
         val duration = c.duration.coerceAtLeast(0L)
-        c.seekTo(clampedSeekPosition(c.currentPosition, deltaMs, duration))
+        val target = clampedSeekPosition(basePosition, deltaMs, duration)
+        pendingRestoredTrackId = null
+        pendingRestoredPositionMs = 0L
+        c.seekTo(target)
+        savePlaybackState(positionOverrideMs = target)
     }
 
-    fun positionMs(): Long = controller?.currentPosition ?: 0
+    fun positionMs(): Long {
+        val c = controller ?: return 0L
+        val currentId = c.currentMediaItem?.mediaId?.toLongOrNull()
+        if (pendingRestoredTrackId != null && currentId == pendingRestoredTrackId) {
+            return pendingRestoredPositionMs.coerceAtLeast(0L)
+        }
+        return c.currentPosition.coerceAtLeast(0L)
+    }
 
     fun toggleShuffle() {
-        controller?.let { it.shuffleModeEnabled = !it.shuffleModeEnabled }
+        val c = controller ?: return
+        val next = !c.shuffleModeEnabled
+        c.shuffleModeEnabled = next
+        persistExplicitModeChange(shuffleEnabled = next)
     }
 
     fun cycleRepeat() {
-        controller?.let {
-            it.repeatMode = when (it.repeatMode) {
-                Player.REPEAT_MODE_OFF -> Player.REPEAT_MODE_ALL
-                Player.REPEAT_MODE_ALL -> Player.REPEAT_MODE_ONE
-                else -> Player.REPEAT_MODE_OFF
-            }
+        val c = controller ?: return
+        val next = when (c.repeatMode) {
+            Player.REPEAT_MODE_OFF -> Player.REPEAT_MODE_ALL
+            Player.REPEAT_MODE_ALL -> Player.REPEAT_MODE_ONE
+            else -> Player.REPEAT_MODE_OFF
         }
+        c.repeatMode = next
+        persistExplicitModeChange(repeatMode = next)
     }
 
     override fun onCleared() {
+        periodicSaveJob?.cancel()
+        periodicSaveJob = null
+        savePlaybackState()
         getApplication<Application>().contentResolver.unregisterContentObserver(observer)
         isPlayerVisible = false
         attachedTextureView = null
