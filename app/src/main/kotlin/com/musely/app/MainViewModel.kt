@@ -216,6 +216,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     private var videoScanSucceeded: Boolean = false
     private var pendingRestoredTrackId: Long? = null
     private var pendingRestoredPositionMs: Long = 0L
+    private var preservedUnpermittedSavedState: SavedPlaybackState? = null
 
     internal object PlaybackMessages {
         fun videoTrackAudioWarning(
@@ -647,10 +648,12 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             availableTracksById = songsById,
             hiddenIds = _userState.value.hiddenSongIds,
         )
+        val missingPermissionForSavedTracks = hasMissingPermissionForSavedTracks(
+            savedQueueTrackIds = savedPlaybackState.queueTrackIds,
+            canReadAudio = canReadAudio,
+            canReadVideos = canReadVideos,
+        )
         if (!plan.hasQueue) {
-            val missingPermissionForSavedTracks =
-                (!canReadAudio && savedPlaybackState.queueTrackIds.any { !isVideoTrackId(it) }) ||
-                    (!canReadVideos && savedPlaybackState.queueTrackIds.any(::isVideoTrackId))
             if (!missingPermissionForSavedTracks) {
                 restoreCompleted = true
             }
@@ -661,6 +664,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         isApplyingRestore = true
         try {
             restoreCompleted = true
+            preservedUnpermittedSavedState = if (missingPermissionForSavedTracks) savedPlaybackState else null
             pendingRestoredTrackId = currentTrack.id
             pendingRestoredPositionMs = plan.positionMs
             if (!userChangedVideoMode) {
@@ -724,14 +728,27 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                 pendingRestoredPositionMs.coerceAtLeast(0L)
             else -> c.currentPosition.coerceAtLeast(0L)
         }
-        val snapshot = SavedPlaybackState(
-            queueTrackIds = queueIds,
-            currentTrackId = currentId,
-            positionMs = positionMs,
-            shuffleEnabled = shuffleOverride ?: c.shuffleModeEnabled,
-            repeatMode = sanitizeRepeatMode(repeatModeOverride ?: c.repeatMode),
-            videoMode = videoModeOverride ?: videoMode,
-        )
+        val preserved = preservedUnpermittedSavedState
+        val snapshot = if (preserved != null) {
+            // Keep unpermitted tracks intact until permission returns or the user replaces/edits the queue.
+            preserved.copy(
+                shuffleEnabled = shuffleOverride ?: c.shuffleModeEnabled,
+                repeatMode = sanitizeRepeatMode(repeatModeOverride ?: c.repeatMode),
+                videoMode = videoModeOverride ?: videoMode,
+            )
+        } else {
+            SavedPlaybackState(
+                queueTrackIds = queueIds,
+                currentTrackId = currentId,
+                positionMs = positionMs,
+                shuffleEnabled = shuffleOverride ?: c.shuffleModeEnabled,
+                repeatMode = sanitizeRepeatMode(repeatModeOverride ?: c.repeatMode),
+                videoMode = videoModeOverride ?: videoMode,
+            )
+        }
+        if (preserved != null) {
+            preservedUnpermittedSavedState = snapshot
+        }
         savedPlaybackState = snapshot
         writePlaybackState(snapshot)
     }
@@ -884,6 +901,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         val c = controller ?: return
         val target = queue[index]
         restoreCompleted = true
+        preservedUnpermittedSavedState = null
         pendingRestoredTrackId = null
         pendingRestoredPositionMs = 0L
         lastWarnedMediaId = null
@@ -984,6 +1002,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             toIndex = rawTo,
         ) ?: return
         c.moveMediaItem(rawFrom, insertIndex)
+        preservedUnpermittedSavedState = null
         syncPlayback()
         savePlaybackState()
     }
@@ -993,6 +1012,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         val rawIndex = resolveControllerQueueIndex(index, c) ?: return
         if (c.mediaItemCount <= 1 || rawIndex == c.currentMediaItemIndex) return
         c.removeMediaItem(rawIndex)
+        preservedUnpermittedSavedState = null
         syncPlayback()
         savePlaybackState()
     }

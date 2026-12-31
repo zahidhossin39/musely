@@ -124,6 +124,14 @@ private fun decodeTrackKeyValue(value: Any?): Long? = when (value) {
     else -> null
 }
 
+internal fun hasMissingPermissionForSavedTracks(
+    savedQueueTrackIds: List<Long>,
+    canReadAudio: Boolean,
+    canReadVideos: Boolean,
+): Boolean =
+    (!canReadAudio && savedQueueTrackIds.any { !isVideoTrackId(it) }) ||
+        (!canReadVideos && savedQueueTrackIds.any(::isVideoTrackId))
+
 /**
  * Returns true when queue restoration should wait for a pending or failed media scan rather than
  * partially restoring a mixed queue or prematurely marking restore complete.

@@ -424,4 +424,18 @@ class PlaybackStateStoreTest {
             ),
         )
     }
+
+    @Test
+    fun hasMissingPermissionForSavedTracks_detectsRevokedAudioOrVideoAccessOnMixedQueue() {
+        val mixed = listOf(10L, videoTrackId(3L))
+        val audioOnly = listOf(10L, 11L)
+        val videoOnly = listOf(videoTrackId(3L))
+
+        assertTrue(hasMissingPermissionForSavedTracks(mixed, canReadAudio = true, canReadVideos = false))
+        assertTrue(hasMissingPermissionForSavedTracks(mixed, canReadAudio = false, canReadVideos = true))
+        assertFalse(hasMissingPermissionForSavedTracks(mixed, canReadAudio = true, canReadVideos = true))
+        assertFalse(hasMissingPermissionForSavedTracks(audioOnly, canReadAudio = true, canReadVideos = false))
+        assertTrue(hasMissingPermissionForSavedTracks(videoOnly, canReadAudio = true, canReadVideos = false))
+        assertFalse(hasMissingPermissionForSavedTracks(emptyList(), canReadAudio = false, canReadVideos = false))
+    }
 }
