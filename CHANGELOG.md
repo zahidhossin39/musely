@@ -7,6 +7,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [4.3.0] - 2027-01-01
+
+### Added
+- **Offline backup & restore** (`BackupManager`, `SettingsScreen`): export and import playlists, starred tracks, and playback/download settings as a local JSON file with smart track matching so your library survives reinstalls
+- **Pinterest image & video downloads** (`PinterestParser`, `MediaStoreSaver.saveImage`): download public Pinterest pins (including regional hosts, slugged links, and `pin.it` short links) directly to `Pictures/Musely` or `Movies/Musely` with **Open image** and **Cover image** options
+- **Lightweight X, TikTok & public Instagram Reels video extractors** (`SocialVideoParsers`): zero-dependency, no-login video downloads for X (Twitter) posts/`t.co` links, TikTok videos and short links, and best-effort public Instagram Reels/video posts via `/embed/captioned/` with clear messages for login walls, photo slideshows, and bot checks
+- Unit tests across `BackupManagerTest`, `PinterestParserTest`, `SocialVideoParsersTest`, `MediaLinkParserTest`, and `DownloadUiTextTest` (190 tests passing, 0 lint errors, 0 lint warnings)
+
+### Changed
+- **Starred tracks pinned first (FIFO)** (`PlaylistStore`, `Library.sortStarredFirst`): starred songs and videos now stay pinned at the top in first-starred-first order
+- Updated `Http.kt` with strict HTTPS-only host allowlists for Pinterest, X, TikTok, and Instagram CDNs and `DownloadsScreen`/`SettingsScreen` copy to reflect the new sources and `Pictures/Musely` folder
+- Bumped default `versionCode` to `10` and `versionName` to `4.3.0` in `app/build.gradle.kts`
+
 ## [4.2.0] - 2026-12-31
 
 ### Added
