@@ -556,6 +556,31 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         refreshUserState()
     }
 
+    fun buildBackup(settings: BackupSettings): MuselyBackup =
+        createMuselyBackup(
+            userState = store.loadState(),
+            allTracks = _allSongs.value + _allVideos.value,
+            settings = settings,
+        )
+
+    fun restoreBackup(backup: MuselyBackup): BackupRestoreSummary {
+        val current = store.loadState()
+        val result = mergeBackupIntoState(
+            current = current,
+            backup = backup,
+            allTracks = _allSongs.value + _allVideos.value,
+        )
+        store.replaceState(result.nextState)
+        refreshUserState()
+        return BackupRestoreSummary(
+            playlistsMerged = result.playlistsMerged,
+            starredAdded = result.starredAdded,
+            hiddenAdded = result.hiddenAdded,
+            matchedTracks = result.matchedTracks,
+            skippedTracks = result.skippedTracks,
+        )
+    }
+
     suspend fun loadFileInfo(song: Song): SongFileInfo = withContext(Dispatchers.IO) {
         loadSongFileInfo(getApplication(), song)
     }
