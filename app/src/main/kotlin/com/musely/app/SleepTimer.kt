@@ -26,7 +26,6 @@ data class SleepTimerState(
     val endAtElapsedMs: Long = 0L,
     val remainingMs: Long = 0L,
     val fadeOutEnabled: Boolean = true,
-    val targetTrackId: String? = null,
 )
 
 /**
@@ -105,7 +104,6 @@ object SleepTimerController {
     private const val KEY_FADE_OUT_ENABLED = "fade_out_enabled"
 
     internal interface Host {
-        fun currentTrackId(): String?
         fun onTimerUpdated()
         fun onTimerExtended()
         fun onTimerCanceled()
@@ -157,7 +155,6 @@ object SleepTimerController {
                 endAtElapsedMs = now + durationMs,
                 remainingMs = durationMs,
                 fadeOutEnabled = it.fadeOutEnabled,
-                targetTrackId = null,
             )
         }
         host?.onTimerUpdated()
@@ -165,14 +162,12 @@ object SleepTimerController {
 
     fun startEndOfTrack(context: Context? = null) {
         if (context != null) init(context)
-        val trackId = host?.currentTrackId()
         _state.update {
             SleepTimerState(
                 mode = SleepTimerMode.EndOfTrack,
                 endAtElapsedMs = 0L,
                 remainingMs = 0L,
                 fadeOutEnabled = it.fadeOutEnabled,
-                targetTrackId = trackId,
             )
         }
         host?.onTimerUpdated()
@@ -209,12 +204,6 @@ object SleepTimerController {
     internal fun updateDurationRemaining(remainingMs: Long) {
         _state.update {
             if (it.mode == SleepTimerMode.Duration) it.copy(remainingMs = remainingMs.coerceAtLeast(0L)) else it
-        }
-    }
-
-    internal fun updateTargetTrackId(trackId: String?) {
-        _state.update {
-            if (it.mode == SleepTimerMode.EndOfTrack) it.copy(targetTrackId = trackId) else it
         }
     }
 

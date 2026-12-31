@@ -43,8 +43,6 @@ class PlaybackService : MediaSessionService() {
     }
 
     private val sleepTimerHost = object : SleepTimerController.Host {
-        override fun currentTrackId(): String? = session?.player?.currentMediaItem?.mediaId
-
         override fun onTimerUpdated() {
             stopSleepTimerTicks()
             onSleepTimerTick()
@@ -80,7 +78,6 @@ class PlaybackService : MediaSessionService() {
             if (shouldPauseForEndOfTrack(sleepState.mode, reason)) {
                 finishSleepTimer(player, pausePlayback = true)
             } else {
-                SleepTimerController.updateTargetTrackId(mediaItem?.mediaId)
                 player.volume = 1f
                 stopSleepTimerTicks()
                 onSleepTimerTick()
