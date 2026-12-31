@@ -65,11 +65,12 @@ class PlaybackStateStoreTest {
     }
 
     @Test
-    fun encodePlaybackStateJson_deduplicatesQueueAndClampsNegativePositionAndInvalidRepeat() {
+    fun encodePlaybackStateJson_preservesDuplicateQueueEntriesAndIndexAndSanitizesInvalidFields() {
         val v2 = videoTrackId(2L)
         val state = SavedPlaybackState(
             queueTrackIds = listOf(1L, v2, 1L, 3L, v2),
             currentTrackId = v2,
+            currentQueueIndex = 4,
             positionMs = -250L,
             shuffleEnabled = false,
             repeatMode = 99,
@@ -77,8 +78,9 @@ class PlaybackStateStoreTest {
         )
 
         val decoded = decodePlaybackStateJson(encodePlaybackStateJson(state))
-        assertEquals(listOf(1L, v2, 3L), decoded.queueTrackIds)
+        assertEquals(listOf(1L, v2, 1L, 3L, v2), decoded.queueTrackIds)
         assertEquals(v2, decoded.currentTrackId)
+        assertEquals(4, decoded.currentQueueIndex)
         assertEquals(0L, decoded.positionMs)
         assertEquals(Player.REPEAT_MODE_OFF, decoded.repeatMode)
     }
@@ -285,26 +287,28 @@ class PlaybackStateStoreTest {
     }
 
     @Test
-    fun resolveRestoredPlayback_deduplicatesQueueIdsAndSanitizesRepeatMode() {
+    fun resolveRestoredPlayback_preservesDuplicateQueueEntriesAndAdjustsCurrentIndex() {
         val s1 = audioSong(1L, 100_000L)
         val v4 = videoSong(4L, 100_000L)
         val s2 = audioSong(2L, 100_000L)
         val available = mapOf(s1.id to s1, v4.id to v4, s2.id to s2)
 
+        // Exact duplicate occurrence at raw index 4 survives deletion of hidden track s2 (index 3 -> shifted to 3)
         val plan = resolveRestoredPlayback(
             saved = SavedPlaybackState(
                 queueTrackIds = listOf(s1.id, v4.id, s1.id, s2.id, v4.id),
-                currentTrackId = s2.id,
+                currentTrackId = v4.id,
+                currentQueueIndex = 4,
                 positionMs = 15_000L,
                 repeatMode = 42,
             ),
             availableTracksById = available,
-            hiddenIds = emptySet(),
+            hiddenIds = setOf(s2.id),
         )
 
         assertTrue(plan.hasQueue)
-        assertEquals(listOf(s1, v4, s2), plan.queueTracks)
-        assertEquals(2, plan.currentIndex)
+        assertEquals(listOf(s1, v4, s1, v4), plan.queueTracks)
+        assertEquals(3, plan.currentIndex)
         assertEquals(15_000L, plan.positionMs)
         assertEquals(Player.REPEAT_MODE_OFF, plan.repeatMode)
     }

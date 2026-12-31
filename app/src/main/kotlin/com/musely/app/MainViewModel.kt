@@ -718,9 +718,12 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         val c = controller ?: return
         val queueIds = (0 until c.mediaItemCount)
             .mapNotNull { c.getMediaItemAt(it).mediaId.toLongOrNull() }
-            .distinct()
+        val rawCurrentIndex = c.currentMediaItemIndex.takeIf { it in 0 until c.mediaItemCount }
         val rawCurrentId = c.currentMediaItem?.mediaId?.toLongOrNull()
         val currentId = rawCurrentId?.takeIf { it in queueIds }
+        val savedQueueIndex = rawCurrentIndex?.takeIf {
+            currentId != null && queueIds.getOrNull(it) == currentId
+        }
         val positionMs = when {
             currentId == null -> 0L
             positionOverrideMs != null -> positionOverrideMs.coerceAtLeast(0L)
@@ -740,6 +743,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             SavedPlaybackState(
                 queueTrackIds = queueIds,
                 currentTrackId = currentId,
+                currentQueueIndex = savedQueueIndex,
                 positionMs = positionMs,
                 shuffleEnabled = shuffleOverride ?: c.shuffleModeEnabled,
                 repeatMode = sanitizeRepeatMode(repeatModeOverride ?: c.repeatMode),
