@@ -38,7 +38,6 @@ import com.musely.app.download.DownloadSource
 import com.musely.app.download.DownloadState
 import com.musely.app.download.DownloadsViewModel
 import com.musely.app.download.LinkLookup
-import com.musely.app.download.MediaSource
 import com.musely.app.download.ResolvedMedia
 import com.musely.app.download.VideoQuality
 import com.musely.app.download.isActive
@@ -154,7 +153,7 @@ internal fun DownloadsScreen(
             item(key = "empty") {
                 StateMessage(
                     title = "Nothing downloaded yet",
-                    body = "Paste a link above, or share one from YouTube, YouTube Music, Spotify or Pinterest. " +
+                    body = "Paste a link above, or share one from YouTube, YouTube Music, Spotify, Pinterest, X, TikTok or Instagram. " +
                         "Music, videos and images land in Music/Musely, Movies/Musely and Pictures/Musely.",
                     iconRes = R.drawable.ic_download,
                 )
@@ -173,7 +172,7 @@ private fun PreviewSection(
     onDownload: (format: DownloadFormat, playlistName: String?) -> Unit,
 ) {
     val initialFormat = remember(media, defaultFormat) {
-        if (media.link.source == MediaSource.Pinterest) {
+        if (media.entries.isNotEmpty() && media.entries.all { it.source is DownloadSource.DirectMedia }) {
             if (media.entries.any { (it.source as? DownloadSource.DirectMedia)?.isImage == false }) {
                 DownloadFormat.Video
             } else {

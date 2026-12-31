@@ -33,7 +33,7 @@
 
 ---
 
-Musely turns the audio and video files already stored on your device into a fast, distraction-free media library—letting you watch local videos in-app or switch seamlessly to audio-only playback without copying files—and can download songs and videos from YouTube, YouTube Music, and Spotify links, plus public images and videos from Pinterest pins. No accounts, no ads, no analytics.
+Musely turns the audio and video files already stored on your device into a fast, distraction-free media library—letting you watch local videos in-app or switch seamlessly to audio-only playback without copying files—and can download songs and videos from YouTube, YouTube Music, Spotify, Pinterest, X (Twitter), TikTok, and public Instagram Reels links. No accounts, no ads, no analytics.
 
 ## Features
 
@@ -42,7 +42,7 @@ Musely turns the audio and video files already stored on your device into a fast
 - **Bottom navigation**: Move between **Home**, **Playlists**, **Downloads**, and **Settings** tabs. Each tab remembers where you were, re-tapping a tab returns to its top, and back always leads home first.
 - **Browse by Songs, Videos, Albums, or Artists**: Switch Home views with Material 3 filter chips, jump into album tracklists sorted by track number or artist discographies, and play or shuffle any collection in one tap.
 - **Playlists & Liked Music**: Create custom playlists with YouTube-Music-inspired 2×2 cover artwork collages (for both songs and videos), multi-select and add tracks with `All` / `Songs` / `Videos` filters, reorder items, and star favorites into the pinned **Liked Music** playlist.
-- **Downloads from YouTube, YouTube Music, Spotify & Pinterest**: Paste a link on the **Downloads** tab or tap **Share → Musely** in those apps. Audio (the default) is saved as tagged `.m4a` with cover art; video is saved as `.mp4` up to your chosen quality; public Pinterest pins can save images or videos directly. Single tracks, YouTube playlists, and Spotify albums/playlists are supported, optionally saved straight into a Musely playlist. Spotify audio is DRM-protected, so Musely matches each Spotify track on YouTube Music instead.
+- **Downloads from YouTube, YouTube Music, Spotify, Pinterest, X, TikTok & Instagram**: Paste a link on the **Downloads** tab or tap **Share → Musely** in those apps. Audio (the default) is saved as tagged `.m4a` with cover art; video is saved as `.mp4` up to your chosen quality; public Pinterest pins can save images or videos directly; X, TikTok, and best-effort public Instagram Reels save videos directly without requiring logins or third-party helper servers (private/login-only Instagram Reels aren't supported). Single tracks, YouTube playlists, and Spotify albums/playlists are supported, optionally saved straight into a Musely playlist. Spotify audio is DRM-protected, so Musely matches each Spotify track on YouTube Music instead.
 - **Post-download options**: When a download finishes, play/open it, add songs or videos to a playlist or **Liked Music**, share it, view file info, or delete it right away. Downloads land in `Music/Musely`, `Movies/Musely`, and `Pictures/Musely` and appear in your library automatically.
 - **Track management**: Inspect per-item **File Info** (filename, path, video audio-track detection, size, MIME type, duration, bitrate, sample rate, and modified date), **Hide/Unhide** songs or videos from the library, or **Delete** files from device storage with scoped confirmation.
 - **Settings & in-app GitHub Releases updater**: Checks `zahidhossin39/musely` GitHub Releases on launch, throttled resume, and on demand (with a Settings badge and a dismissible floating banner), downloads the APK directly inside Musely with live progress and Cancel, verifies the published `.sha256` checksum, and hands it to Android's package installer (with an optional browser fallback). It also manages playback skip interval, hidden tracks, permissions, source code, and issue reporting.
@@ -67,7 +67,7 @@ Musely turns the audio and video files already stored on your device into a fast
 Musely's library, playlists, artwork decoding, and playback remain **offline** with zero ads, analytics, telemetry, or accounts. Musely connects to the internet only to:
 
 - check `zahidhossin39/musely` GitHub Releases for app updates, download the release APK in-app, verify its `.sha256` checksum, and launch Android's package installer (`REQUEST_INSTALL_PACKAGES`; an optional browser fallback is also available), and
-- look up and download the YouTube, YouTube Music, Spotify, or public Pinterest links **you** paste or share. Requests go only to YouTube/Google, Spotify, and Pinterest servers, and nothing about your library is sent.
+- look up and download the YouTube, YouTube Music, Spotify, Pinterest, X (Twitter), TikTok, or public Instagram Reels links **you** paste or share. Requests go only to those platforms' servers, and nothing about your library is sent.
 
 > [!IMPORTANT]
 > Downloading may be restricted by the terms of the services involved and by copyright law where you live. Only download content you have the right to keep.

@@ -93,6 +93,11 @@ internal object MediaResolver {
                 is MediaLink.SpotifyShortLink -> resolveSpotify(followShortLink(link))
                 is MediaLink.PinterestPin -> resolvePinterest(link)
                 is MediaLink.PinterestShortLink -> resolvePinterest(followPinterestShortLink(link))
+                is MediaLink.XPost -> resolveX(link)
+                is MediaLink.XShortLink -> resolveX(followXShortLink(link))
+                is MediaLink.TikTokVideo -> resolveTikTok(link.url, link)
+                is MediaLink.TikTokShortLink -> resolveTikTokShortLink(link)
+                is MediaLink.InstagramReel -> resolveInstagram(link)
             }
         }
     }
@@ -223,6 +228,105 @@ internal object MediaResolver {
             entries = entries,
         )
     }
+
+    private fun followXShortLink(link: MediaLink.XShortLink): MediaLink.XPost {
+        val response = Http.getText(link.url, HostPolicy.X)
+        val parsed = MediaLinkParser.parse(response.finalUrl)
+        return (parsed as? ParsedLink.Supported)?.link as? MediaLink.XPost
+            ?: throw ResolveException("Couldn't open this X share link.")
+    }
+
+    private fun resolveX(link: MediaLink.XPost): ResolvedMedia {
+        val response = try {
+            Http.getText(
+                url = XVideoParser.syndicationUrl(link.tweetId),
+                policy = HostPolicy.X,
+                headers = mapOf("Accept" to "application/json", "Referer" to "https://platform.twitter.com/"),
+            )
+        } catch (e: IOException) {
+            if (e.message?.contains("HTTP 404") == true) {
+                throw ResolveException("Couldn't find this X post. It may be private or deleted.", e)
+            }
+            throw e
+        }
+        val media = XVideoParser.parseSyndicationJson(response.body, link.tweetId)
+            ?: throw ResolveException("Couldn't find a public video on this X post.")
+        return socialVideoToResolvedMedia(link, media)
+    }
+
+    private fun resolveTikTokShortLink(link: MediaLink.TikTokShortLink): ResolvedMedia {
+        val response = Http.getText(link.url, HostPolicy.TikTok, headers = STANDARD_PAGE_HEADERS)
+        val parsed = MediaLinkParser.parse(response.finalUrl)
+        if (parsed is ParsedLink.Unsupported) throw ResolveException(parsed.reason)
+        val target = (parsed as? ParsedLink.Supported)?.link as? MediaLink.TikTokVideo
+            ?: throw ResolveException("Couldn't open this TikTok share link.")
+        return parseTikTokResponse(response.body, target)
+    }
+
+    private fun resolveTikTok(url: String, link: MediaLink.TikTokVideo): ResolvedMedia {
+        val response = Http.getText(url, HostPolicy.TikTok, headers = STANDARD_PAGE_HEADERS)
+        return parseTikTokResponse(response.body, link)
+    }
+
+    private fun parseTikTokResponse(html: String, link: MediaLink.TikTokVideo): ResolvedMedia =
+        when (val result = TikTokVideoParser.parse(html, link.videoId)) {
+            is TikTokParseResult.Found -> socialVideoToResolvedMedia(link, result.media)
+            TikTokParseResult.PhotoPost -> throw ResolveException(MediaLinkParser.UNSUPPORTED_TIKTOK_PHOTO)
+            TikTokParseResult.BotCheck -> throw ResolveException(
+                "TikTok asked for a browser check on this link. Try again later or share a different video.",
+            )
+            TikTokParseResult.NotFound -> throw ResolveException(
+                "Couldn't find a public video on this TikTok link. It may be private, removed, or temporarily blocked.",
+            )
+        }
+
+    private fun resolveInstagram(link: MediaLink.InstagramReel): ResolvedMedia {
+        val response = Http.getText(
+            url = InstagramVideoParser.embedUrl(link.shortcode),
+            policy = HostPolicy.Instagram,
+            headers = STANDARD_PAGE_HEADERS,
+        )
+        return when (val result = InstagramVideoParser.parseEmbed(response.body, link.shortcode)) {
+            is InstagramParseResult.Found -> socialVideoToResolvedMedia(link, result.media)
+            InstagramParseResult.LoginRequired -> throw ResolveException(
+                "Instagram requires logging in to view this Reel. Musely only downloads public Reels that don't need an account.",
+            )
+            InstagramParseResult.NotVideo -> throw ResolveException(
+                "This Instagram post doesn't appear to have a public video.",
+            )
+            InstagramParseResult.NotFound -> throw ResolveException(
+                "Couldn't find a public video on this Instagram link. It may be private or require logging in.",
+            )
+        }
+    }
+
+    private fun socialVideoToResolvedMedia(link: MediaLink, media: SocialVideoMedia): ResolvedMedia {
+        val entry = MediaEntry(
+            title = media.title,
+            artist = media.author,
+            album = null,
+            durationMs = media.durationMs,
+            thumbnailUrl = media.thumbnailUrl,
+            source = DownloadSource.DirectMedia(
+                url = media.videoUrl,
+                isImage = false,
+                fallbackUrl = media.fallbackVideoUrl,
+            ),
+        )
+        return ResolvedMedia(
+            link = link,
+            title = media.title,
+            subtitle = media.author,
+            thumbnailUrl = media.thumbnailUrl,
+            isCollection = false,
+            entries = listOf(entry),
+        )
+    }
+
+    private val STANDARD_PAGE_HEADERS = mapOf(
+        "Accept" to "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
+        "Accept-Language" to "en-US,en;q=0.9",
+    )
 
     /** Finds the YouTube Music song that matches a Spotify track and returns its watch URL. */
     suspend fun matchOnYouTubeMusic(track: SpotifyTrackInfo): String = withContext(Dispatchers.IO) {
