@@ -15,8 +15,8 @@ android {
         applicationId = "com.musely.app"
         minSdk = 26
         targetSdk = 36
-        versionCode = (project.findProperty("versionCode") as String?)?.toIntOrNull() ?: 9
-        versionName = (project.findProperty("versionName") as String?) ?: "4.2.0"
+        versionCode = (project.findProperty("versionCode") as String?)?.toIntOrNull() ?: 10
+        versionName = (project.findProperty("versionName") as String?) ?: "4.3.0"
     }
 
     androidResources {
