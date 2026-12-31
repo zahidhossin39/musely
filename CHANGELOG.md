@@ -7,6 +7,29 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [4.1.0] - 2026-12-31
+
+### Added
+- **Double-tap skip on songs & audio-only videos** (`SkipSeek`, `NowPlayingScreen`, `VideoPlayerComponents`): double-tap the left or right half of the album art or video viewport to jump backward or forward with animated side feedback and stacking skips (`+10s → +20s` on a single extra tap within 1.2s)
+- **Configurable skip interval** in **Settings → Playback** (`5`, `10`, `15`, or `30` seconds), persisted across restarts and shared between songs and video controls
+- **Persistent playback state** (`PlaybackStateStore`, `MainViewModel`): saves and restores your active queue (including duplicate entries and `currentQueueIndex`), current track, playback position, shuffle, repeat mode, and Video/Audio-only mode across restarts, loaded paused so audio never blasts on launch
+- **Interactive Up Next queue sheet** (`QueueSheet`, `NowPlayingScreen`, `MainViewModel`): tap the **Up Next** card in Now Playing to jump to any track, reorder upcoming items, or remove tracks (persisted automatically)
+- **Swipeable Mini Player** (`MiniPlayer`, `MiniPlayerSwipe`): drag left for **Next** or right for **Previous** with peeking cues, spring snap-back, haptic threshold tick, and TalkBack custom actions
+- **Sleep Timer** (`SleepTimer`, `SleepTimerSheet`, `PlaybackService`): `15 / 30 / 45 / 60 min` presets and **End of current track** mode running inside `PlaybackService`, with a live countdown pill in Now Playing, `+5 min` / **Cancel** actions, and optional 10-second gentle fade-out before pausing
+- Unit tests covering formatting/search edge cases, `SkipSeek`, `PlaybackStateStore`, `QueueLogic`, `MiniPlayerSwipe`, and `SleepTimer` (162 tests passing across 24 suites)
+
+### Changed
+- Bumped default `versionCode` to `8` and `versionName` to `4.1.0` in `app/build.gradle.kts`
+- Clamped negative durations and enforced `Locale.US` digits in `formatTime()`, showed `< 1 min` for short non-empty totals in `formatTotal()`, and made `List<Song>.search()` split on any whitespace with `Locale.ROOT` case-folding
+- Moved periodic playback state JSON writes off the main thread via a conflated `Dispatchers.IO` channel with monotonic sequence ordering
+- Replaced per-frame coroutine launches during Mini Player drag with `mutableFloatStateOf`
+- Removed unused `ic_replay_10.xml`, `ic_forward_10.xml`, and unread `targetTrackId` fields
+
+### Fixed
+- Preserved unpermitted tracks in mixed saved queues when Videos or Audio permission is temporarily revoked
+- Restored `player.volume = 1f` immediately when playback pauses during the final 10 seconds of a Duration sleep timer
+- Updated `decodePlaybackStateJson` to reject non-integer `currentQueueIndex` values while preserving duplicate queue entries
+
 ## [4.0.0] - 2026-12-01
 
 ### Added
