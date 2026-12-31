@@ -170,7 +170,7 @@ object DownloadCenter {
         try {
             val progress = ProgressReporter(id)
             val prepared = when (val source = request.source) {
-                is DownloadSource.DirectMedia -> MediaFetcher.fetchDirectMedia(source, workDir, progress::report)
+                is DownloadSource.DirectMedia -> MediaFetcher.fetchDirectMedia(source, request.origin, workDir, progress::report)
                 is DownloadSource.YouTube -> when (request.format) {
                     DownloadFormat.Audio -> MediaFetcher.fetchAudio(source.url, workDir, progress::report)
                     DownloadFormat.Video, DownloadFormat.Image -> MediaFetcher.fetchVideo(source.url, request.quality, workDir, progress::report)

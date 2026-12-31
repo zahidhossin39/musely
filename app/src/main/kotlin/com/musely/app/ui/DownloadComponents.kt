@@ -111,7 +111,7 @@ internal fun LinkInputCard(
                 value = value,
                 onValueChange = onValueChange,
                 modifier = Modifier.fillMaxWidth(),
-                placeholder = { Text("Paste a YouTube, Spotify or Pinterest link") },
+                placeholder = { Text("Paste a YouTube, Spotify, X, TikTok or Instagram link") },
                 leadingIcon = { Icon(painterResource(R.drawable.ic_link), contentDescription = null) },
                 trailingIcon = {
                     if (value.isEmpty()) {
@@ -134,7 +134,7 @@ internal fun LinkInputCard(
             Spacer(Modifier.height(12.dp))
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text(
-                    "Tip: tap Share in YouTube, YouTube Music or Spotify and pick Musely.",
+                    "Tip: tap Share in YouTube, Spotify, Pinterest, X, TikTok or Instagram and pick Musely.",
                     style = MaterialTheme.typography.bodySmall,
                     color = colors.onSurfaceVariant,
                     modifier = Modifier.weight(1f),
@@ -251,7 +251,8 @@ internal fun DownloadPreviewCard(
 
             Spacer(Modifier.height(16.dp))
             val isPinterest = media.link.source == MediaSource.Pinterest
-            val formatOptions = if (isPinterest) {
+            val isDirectMedia = media.entries.isNotEmpty() && media.entries.all { it.source is DownloadSource.DirectMedia }
+            val formatOptions = if (isDirectMedia) {
                 buildList {
                     if (media.entries.any { (it.source as? DownloadSource.DirectMedia)?.isImage == false }) {
                         add(DownloadFormat.Video)
@@ -283,7 +284,7 @@ internal fun DownloadPreviewCard(
                     }
                 }
             }
-            if (format == DownloadFormat.Video && !isPinterest) {
+            if (format == DownloadFormat.Video && !isDirectMedia) {
                 Spacer(Modifier.height(8.dp))
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     VideoQuality.entries.forEach { quality ->

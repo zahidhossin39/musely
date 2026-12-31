@@ -114,4 +114,66 @@ class MediaLinkParserTest {
             unsupportedReason("https://www.pinterest.com/explore/"),
         )
     }
+
+    @Test
+    fun `x and twitter video post links and t_co short links are recognised`() {
+        assertEquals(
+            MediaLink.XPost("1628832338187636740", "https://x.com/i/status/1628832338187636740"),
+            supported("https://x.com/nasa/status/1628832338187636740?s=20"),
+        )
+        assertEquals(
+            MediaLink.XPost("1628832338187636740", "https://x.com/i/status/1628832338187636740"),
+            supported("https://mobile.twitter.com/nasa/status/1628832338187636740"),
+        )
+        assertEquals(
+            MediaLink.XShortLink("https://t.co/abcDEF12"),
+            supported("Check https://t.co/abcDEF12!"),
+        )
+        assertEquals(MediaLinkParser.UNSUPPORTED_X_PAGE, unsupportedReason("https://x.com/nasa"))
+    }
+
+    @Test
+    fun `tiktok video and short links are recognised and photo posts are rejected`() {
+        assertEquals(
+            MediaLink.TikTokVideo("7460937381265411370", "https://www.tiktok.com/@tiktok/video/7460937381265411370"),
+            supported("https://www.tiktok.com/@tiktok/video/7460937381265411370?is_from_webapp=1"),
+        )
+        assertEquals(
+            MediaLink.TikTokShortLink("https://vt.tiktok.com/ZSYabc123/"),
+            supported("https://vt.tiktok.com/ZSYabc123/"),
+        )
+        assertEquals(
+            MediaLink.TikTokShortLink("https://www.tiktok.com/t/ZP8abc123/"),
+            supported("https://www.tiktok.com/t/ZP8abc123/"),
+        )
+        assertEquals(
+            MediaLinkParser.UNSUPPORTED_TIKTOK_PHOTO,
+            unsupportedReason("https://www.tiktok.com/@user/photo/7460937381265411370"),
+        )
+        assertEquals(MediaLinkParser.UNSUPPORTED_TIKTOK_PAGE, unsupportedReason("https://www.tiktok.com/@tiktok"))
+    }
+
+    @Test
+    fun `instagram reels and video posts are recognised and stories are rejected`() {
+        assertEquals(
+            MediaLink.InstagramReel("C1aB2cD3eF4", isReel = true, url = "https://www.instagram.com/reel/C1aB2cD3eF4/"),
+            supported("https://www.instagram.com/reel/C1aB2cD3eF4/?igsh=xyz"),
+        )
+        assertEquals(
+            MediaLink.InstagramReel("C1aB2cD3eF4", isReel = true, url = "https://www.instagram.com/reel/C1aB2cD3eF4/"),
+            supported("https://www.instagram.com/creator/reel/C1aB2cD3eF4/"),
+        )
+        assertEquals(
+            MediaLink.InstagramReel("D9xY8zW7vU6", isReel = false, url = "https://www.instagram.com/p/D9xY8zW7vU6/"),
+            supported("https://www.instagram.com/p/D9xY8zW7vU6/"),
+        )
+        assertEquals(
+            MediaLinkParser.UNSUPPORTED_INSTAGRAM_PAGE,
+            unsupportedReason("https://www.instagram.com/stories/nasa/123456/"),
+        )
+        assertEquals(
+            MediaLinkParser.UNSUPPORTED_INSTAGRAM_PAGE,
+            unsupportedReason("https://www.instagram.com/nasa/"),
+        )
+    }
 }

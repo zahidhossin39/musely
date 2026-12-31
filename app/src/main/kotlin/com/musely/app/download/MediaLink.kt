@@ -10,6 +10,9 @@ enum class MediaSource(val label: String) {
     YouTubeMusic("YouTube Music"),
     Spotify("Spotify"),
     Pinterest("Pinterest"),
+    X("X"),
+    TikTok("TikTok"),
+    Instagram("Instagram"),
 }
 
 /** A link Musely knows how to download from, normalised to the parts that matter. */
@@ -57,6 +60,28 @@ sealed interface MediaLink {
     data class PinterestShortLink(override val url: String) : MediaLink {
         override val source get() = MediaSource.Pinterest
     }
+
+    data class XPost(val tweetId: String, override val url: String) : MediaLink {
+        override val source get() = MediaSource.X
+    }
+
+    /** `t.co` short links; followed to discover the canonical X post URL. */
+    data class XShortLink(override val url: String) : MediaLink {
+        override val source get() = MediaSource.X
+    }
+
+    data class TikTokVideo(val videoId: String, override val url: String) : MediaLink {
+        override val source get() = MediaSource.TikTok
+    }
+
+    /** `vm.tiktok.com` / `vt.tiktok.com` / `tiktok.com/t/...` share links. */
+    data class TikTokShortLink(override val url: String) : MediaLink {
+        override val source get() = MediaSource.TikTok
+    }
+
+    data class InstagramReel(val shortcode: String, val isReel: Boolean, override val url: String) : MediaLink {
+        override val source get() = MediaSource.Instagram
+    }
 }
 
 /** Outcome of reading pasted or shared text. */
@@ -83,12 +108,23 @@ object MediaLinkParser {
     private val pinterestShortHosts = setOf("pin.it")
     private val pinterestHostPattern = Regex("""^(?:[a-z0-9-]+\.)?pinterest\.[a-z.]{2,6}$""")
     private val pinterestPinIdPattern = Regex("""([0-9A-Za-z_-]{5,})$""")
+    private val xHosts = setOf("x.com", "www.x.com", "mobile.x.com", "twitter.com", "www.twitter.com", "mobile.twitter.com")
+    private val xShortHosts = setOf("t.co")
+    private val numericIdPattern = Regex("""^[0-9]{5,25}$""")
+    private val tiktokHosts = setOf("tiktok.com", "www.tiktok.com", "m.tiktok.com")
+    private val tiktokShortHosts = setOf("vm.tiktok.com", "vt.tiktok.com")
+    private val instagramHosts = setOf("instagram.com", "www.instagram.com", "m.instagram.com")
+    private val instagramShortcodePattern = Regex("""^[A-Za-z0-9_-]{5,32}$""")
 
-    const val UNSUPPORTED_SITE = "Only YouTube, YouTube Music, Spotify and Pinterest links are supported."
+    const val UNSUPPORTED_SITE = "Only YouTube, YouTube Music, Spotify, Pinterest, X, TikTok and Instagram links are supported."
     const val UNSUPPORTED_MIX = "YouTube Mixes are endless radios and can't be downloaded. Share a regular playlist instead."
     const val UNSUPPORTED_YTM_PAGE = "Open the album or playlist in YouTube Music and share it from there."
     const val UNSUPPORTED_SPOTIFY_PAGE = "Share a Spotify track, album or playlist."
     const val UNSUPPORTED_PINTEREST_PAGE = "Share a Pinterest pin link (for example pinterest.com/pin/… or pin.it/…)."
+    const val UNSUPPORTED_X_PAGE = "Share an X (Twitter) post link that contains a video."
+    const val UNSUPPORTED_TIKTOK_PAGE = "Share a TikTok video link (for example tiktok.com/@user/video/… or vm.tiktok.com/…)."
+    const val UNSUPPORTED_TIKTOK_PHOTO = "TikTok photo slideshows aren't supported yet—only TikTok videos."
+    const val UNSUPPORTED_INSTAGRAM_PAGE = "Share a public Instagram Reel or video post link (Stories and profiles aren't supported)."
 
     /** The first http(s) URL in [text], with trailing sentence punctuation removed. */
     fun extractUrl(text: String): String? =
@@ -119,6 +155,13 @@ object MediaLinkParser {
             host in pinterestShortHosts && segments.isNotEmpty() ->
                 ParsedLink.Supported(MediaLink.PinterestShortLink(raw))
             pinterestHostPattern.matches(host) -> parsePinterest(segments, host)
+            host in xShortHosts && segments.isNotEmpty() ->
+                ParsedLink.Supported(MediaLink.XShortLink(raw))
+            host in xHosts -> parseX(segments)
+            host in tiktokShortHosts && segments.isNotEmpty() ->
+                ParsedLink.Supported(MediaLink.TikTokShortLink(raw))
+            host in tiktokHosts -> parseTikTok(segments, raw)
+            host in instagramHosts -> parseInstagram(segments)
             else -> ParsedLink.Unsupported(UNSUPPORTED_SITE)
         }
     }
@@ -132,6 +175,63 @@ object MediaLinkParser {
             ?: return ParsedLink.Unsupported(UNSUPPORTED_PINTEREST_PAGE)
         val canonicalUrl = "https://$host/pin/$pinId/"
         return ParsedLink.Supported(MediaLink.PinterestPin(pinId = pinId, url = canonicalUrl))
+    }
+
+    private fun parseX(segments: List<String>): ParsedLink {
+        val statusIndex = segments.indexOfFirst { it.equals("status", ignoreCase = true) || it.equals("statuses", ignoreCase = true) }
+        val tweetId = if (statusIndex >= 0) segments.getOrNull(statusIndex + 1)?.takeIf { numericIdPattern.matches(it) } else null
+        return if (tweetId != null) {
+            ParsedLink.Supported(MediaLink.XPost(tweetId = tweetId, url = "https://x.com/i/status/$tweetId"))
+        } else {
+            ParsedLink.Unsupported(UNSUPPORTED_X_PAGE)
+        }
+    }
+
+    private fun parseTikTok(segments: List<String>, rawUrl: String): ParsedLink {
+        if (segments.size >= 2 && segments[0].equals("t", ignoreCase = true)) {
+            return ParsedLink.Supported(MediaLink.TikTokShortLink(rawUrl))
+        }
+        val photoIndex = segments.indexOfFirst { it.equals("photo", ignoreCase = true) }
+        if (photoIndex >= 0 && segments.getOrNull(photoIndex + 1)?.let { numericIdPattern.matches(it) } == true) {
+            return ParsedLink.Unsupported(UNSUPPORTED_TIKTOK_PHOTO)
+        }
+        val videoIndex = segments.indexOfFirst { it.equals("video", ignoreCase = true) }
+        if (videoIndex >= 0) {
+            val videoId = segments.getOrNull(videoIndex + 1)?.takeIf { numericIdPattern.matches(it) }
+                ?: return ParsedLink.Unsupported(UNSUPPORTED_TIKTOK_PAGE)
+            val user = segments.getOrNull(videoIndex - 1)?.takeIf { it.startsWith("@") }
+            val canonical = if (user != null) {
+                "https://www.tiktok.com/$user/video/$videoId"
+            } else {
+                "https://www.tiktok.com/video/$videoId"
+            }
+            return ParsedLink.Supported(MediaLink.TikTokVideo(videoId = videoId, url = canonical))
+        }
+        if (segments.size >= 2 && segments[0].equals("v", ignoreCase = true)) {
+            val id = segments[1].substringBefore('.').takeIf { numericIdPattern.matches(it) }
+                ?: return ParsedLink.Unsupported(UNSUPPORTED_TIKTOK_PAGE)
+            return ParsedLink.Supported(MediaLink.TikTokVideo(videoId = id, url = "https://www.tiktok.com/v/$id"))
+        }
+        return ParsedLink.Unsupported(UNSUPPORTED_TIKTOK_PAGE)
+    }
+
+    private fun parseInstagram(segments: List<String>): ParsedLink {
+        if (segments.firstOrNull()?.equals("stories", ignoreCase = true) == true) {
+            return ParsedLink.Unsupported(UNSUPPORTED_INSTAGRAM_PAGE)
+        }
+        val mediaKinds = setOf("reel", "reels", "p", "tv")
+        val kindIndex = segments.indexOfFirst { it.lowercase() in mediaKinds }
+        if (kindIndex !in 0..1) return ParsedLink.Unsupported(UNSUPPORTED_INSTAGRAM_PAGE)
+        val kind = segments[kindIndex].lowercase()
+        val shortcode = segments.getOrNull(kindIndex + 1)?.takeIf { instagramShortcodePattern.matches(it) }
+            ?: return ParsedLink.Unsupported(UNSUPPORTED_INSTAGRAM_PAGE)
+        val isReel = kind == "reel" || kind == "reels"
+        val canonical = if (isReel) {
+            "https://www.instagram.com/reel/$shortcode/"
+        } else {
+            "https://www.instagram.com/p/$shortcode/"
+        }
+        return ParsedLink.Supported(MediaLink.InstagramReel(shortcode = shortcode, isReel = isReel, url = canonical))
     }
 
     private fun parseYouTube(segments: List<String>, query: Map<String, String>, music: Boolean): ParsedLink {

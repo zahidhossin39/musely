@@ -73,26 +73,49 @@ internal object MediaFetcher {
 
     suspend fun fetchDirectMedia(
         source: DownloadSource.DirectMedia,
+        origin: MediaSource,
         workDir: File,
         progress: Progress,
     ): PreparedMedia {
+        val policy = when (origin) {
+            MediaSource.Pinterest -> HostPolicy.PinterestMedia
+            MediaSource.X -> HostPolicy.XMedia
+            MediaSource.TikTok -> HostPolicy.TikTokMedia
+            MediaSource.Instagram -> HostPolicy.InstagramMedia
+            else -> HostPolicy.Media
+        }
+        val headers = when (origin) {
+            MediaSource.TikTok -> mapOf("Referer" to "https://www.tiktok.com/")
+            MediaSource.X -> mapOf("Referer" to "https://x.com/")
+            MediaSource.Instagram -> mapOf("Referer" to "https://www.instagram.com/")
+            else -> emptyMap()
+        }
         val candidates = listOfNotNull(source.url, source.fallbackUrl)
         var lastError: Exception? = null
         for (url in candidates) {
             val part = File(workDir, "direct.part")
             part.delete()
             try {
-                val conn = Http.open(url, HostPolicy.PinterestMedia)
+                val conn = Http.open(url, policy, headers = headers)
                 try {
                     val code = conn.responseCode
                     if (code !in 200..299) {
-                        throw ResolveException("Download failed (HTTP $code).")
+                        val message = if (code == 403 || code == 410) {
+                            "This video link expired or was blocked. Paste the link again to retry."
+                        } else {
+                            "Download failed (HTTP $code)."
+                        }
+                        throw ResolveException(message)
                     }
-                    val (ext, mime) = PinterestParser.mimeTypeForUrl(
-                        url = conn.url.toString(),
-                        contentTypeHeader = conn.contentType,
-                        isImage = source.isImage,
-                    )
+                    val (ext, mime) = if (source.isImage || origin == MediaSource.Pinterest) {
+                        PinterestParser.mimeTypeForUrl(
+                            url = conn.url.toString(),
+                            contentTypeHeader = conn.contentType,
+                            isImage = source.isImage,
+                        )
+                    } else {
+                        SocialHtml.videoMimeType(conn.url.toString(), conn.contentType)
+                    }
                     val total = conn.contentLengthLong
                     val maxBytes = if (source.isImage) 40L * 1024L * 1024L else 250L * 1024L * 1024L
                     var got = 0L
@@ -134,7 +157,7 @@ internal object MediaFetcher {
             }
         }
         throw (lastError as? ResolveException)
-            ?: ResolveException(lastError?.message ?: "Couldn't download this Pinterest media.", lastError)
+            ?: ResolveException(lastError?.message ?: "Couldn't download this ${origin.label} media.", lastError)
     }
 
     private fun sameVariant(a: StreamCandidate, b: StreamCandidate): Boolean =

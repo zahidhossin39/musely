@@ -17,11 +17,15 @@ import java.net.URL
  * links are untrusted input, so they must never steer Musely to arbitrary servers.
  */
 internal enum class HostPolicy(private val suffixes: List<String>) {
-    /** Stream files and artwork from YouTube, Spotify, and Pinterest CDNs. */
+    /** Stream files and artwork from YouTube, Spotify, Pinterest, X, TikTok, and Instagram CDNs. */
     Media(
         listOf(
             "googlevideo.com", "youtube.com", "ytimg.com", "ggpht.com", "googleusercontent.com",
             "scdn.co", "spotifycdn.com", "pinimg.com",
+            "twimg.com",
+            "tiktokcdn.com", "tiktokcdn-us.com", "tiktokcdn-eu.com", "tiktokv.com", "tiktokv.us",
+            "tiktokv.eu", "byteoversea.com", "ibytedtos.com", "ibyteimg.com", "muscdn.com",
+            "cdninstagram.com", "fbcdn.net",
         ),
     ),
     /** Spotify embed pages. */
@@ -40,6 +44,24 @@ internal enum class HostPolicy(private val suffixes: List<String>) {
     ),
     /** Pinterest official image and video CDN. */
     PinterestMedia(listOf("pinimg.com")),
+    /** X (Twitter) public post pages, `t.co` short links, and syndication endpoint. */
+    X(listOf("x.com", "twitter.com", "t.co", "cdn.syndication.twimg.com")),
+    /** X (Twitter) official video and thumbnail CDN. */
+    XMedia(listOf("twimg.com")),
+    /** TikTok public video pages and share short-links. */
+    TikTok(listOf("tiktok.com")),
+    /** TikTok official video CDN hosts. */
+    TikTokMedia(
+        listOf(
+            "tiktokcdn.com", "tiktokcdn-us.com", "tiktokcdn-eu.com", "tiktokv.com", "tiktokv.us",
+            "tiktokv.eu", "byteoversea.com", "ibytedtos.com", "ibyteimg.com", "muscdn.com",
+            "tiktok.com",
+        ),
+    ),
+    /** Instagram public embed pages. */
+    Instagram(listOf("instagram.com")),
+    /** Instagram / Meta official video and thumbnail CDN. */
+    InstagramMedia(listOf("cdninstagram.com", "fbcdn.net")),
     ;
 
     fun allows(url: URL): Boolean {
@@ -88,8 +110,12 @@ internal object Http {
     }
 
     /** GETs [url] as text. Throws [IOException] for non-2xx responses. */
-    fun getText(url: String, policy: HostPolicy): TextResponse {
-        val conn = open(url, policy)
+    fun getText(
+        url: String,
+        policy: HostPolicy,
+        headers: Map<String, String> = emptyMap(),
+    ): TextResponse {
+        val conn = open(url, policy, headers = headers)
         try {
             val code = conn.responseCode
             if (code !in 200..299) throw IOException("HTTP $code from ${conn.url.host}")

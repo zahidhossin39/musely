@@ -67,7 +67,7 @@ class DownloadsViewModel(app: Application) : AndroidViewModel(app) {
         input.value = text.trim()
         lookupJob?.cancel()
         when (val parsed = MediaLinkParser.parse(text)) {
-            ParsedLink.NoLink -> _lookup.value = LinkLookup.Error("Paste a link from YouTube, YouTube Music, Spotify or Pinterest.")
+            ParsedLink.NoLink -> _lookup.value = LinkLookup.Error("Paste a link from YouTube, YouTube Music, Spotify, Pinterest, X, TikTok or Instagram.")
             is ParsedLink.Unsupported -> _lookup.value = LinkLookup.Error(parsed.reason)
             is ParsedLink.Supported -> {
                 _lookup.value = LinkLookup.Loading(parsed.link.source)
