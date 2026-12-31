@@ -96,9 +96,11 @@ fun decodePlaybackStateJson(raw: String): SavedPlaybackState {
         val rawIndex = if (root.isNull("currentQueueIndex")) {
             null
         } else {
-            val value = root.opt("currentQueueIndex")
-            when (value) {
-                is Number -> value.toInt().takeIf { it >= 0 && it in queueTrackIds.indices }
+            when (val value = root.opt("currentQueueIndex")) {
+                is Int -> value.takeIf { it >= 0 && it in queueTrackIds.indices }
+                is Long -> value.takeIf { it in 0L..queueTrackIds.lastIndex.toLong() }?.toInt()
+                is Short -> value.toInt().takeIf { it >= 0 && it in queueTrackIds.indices }
+                is Byte -> value.toInt().takeIf { it >= 0 && it in queueTrackIds.indices }
                 else -> null
             }
         }

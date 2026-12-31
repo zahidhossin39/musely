@@ -110,8 +110,9 @@ class PlaybackStateStoreTest {
         """.trimIndent()
 
         val decoded = decodePlaybackStateJson(raw)
-        assertEquals(listOf(5L, 42L, videoTrackId(0L)), decoded.queueTrackIds)
+        assertEquals(listOf(5L, 5L, 42L, videoTrackId(0L)), decoded.queueTrackIds)
         assertNull(decoded.currentTrackId)
+        assertNull(decoded.currentQueueIndex)
         assertEquals(0L, decoded.positionMs)
         assertTrue(decoded.shuffleEnabled)
         assertEquals(Player.REPEAT_MODE_OFF, decoded.repeatMode)
