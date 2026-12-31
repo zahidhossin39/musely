@@ -47,6 +47,7 @@ import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -83,9 +84,7 @@ import com.musely.app.shouldKeepScreenOn
 import com.musely.app.ui.theme.LocalSpotlight
 import kotlinx.coroutines.delay
 
-private const val SEEK_STEP_MS = 10_000L
 private const val OVERLAY_AUTO_HIDE_MS = 3_500L
-private const val SEEK_FEEDBACK_MS = 750L
 
 /** Pill-shaped Material 3 switch between watching a video and listening to its audio only. */
 @Composable
@@ -209,20 +208,15 @@ internal fun InlineVideoViewport(
         animationSpec = tween(180),
         label = "inlinePosterAlpha",
     )
+    val skipIntervalSeconds by rememberSkipIntervalSeconds()
+    val latestSkipIntervalSeconds by rememberUpdatedState(skipIntervalSeconds)
     var showOverlay by remember(song.id) { mutableStateOf(false) }
-    var seekFeedback by remember { mutableStateOf<String?>(null) }
-    var feedbackTick by remember { mutableIntStateOf(0) }
+    val skipFeedbackState = rememberSkipFeedback(song.id)
 
     LaunchedEffect(showOverlay, state.isPlaying) {
         if (showOverlay && state.isPlaying) {
             delay(OVERLAY_AUTO_HIDE_MS)
             showOverlay = false
-        }
-    }
-    LaunchedEffect(feedbackTick) {
-        if (seekFeedback != null) {
-            delay(SEEK_FEEDBACK_MS)
-            seekFeedback = null
         }
     }
 
@@ -241,10 +235,13 @@ internal fun InlineVideoViewport(
                     detectTapGestures(
                         onTap = { showOverlay = !showOverlay },
                         onDoubleTap = { offset ->
-                            val backward = offset.x < size.width / 2f
-                            vm.seekBy(if (backward) -SEEK_STEP_MS else SEEK_STEP_MS)
-                            seekFeedback = if (backward) "-10s" else "+10s"
-                            feedbackTick++
+                            val direction = if (offset.x < size.width / 2f) -1 else 1
+                            performSkipTap(
+                                feedbackState = skipFeedbackState,
+                                direction = direction,
+                                intervalSeconds = latestSkipIntervalSeconds,
+                                seekBy = vm::seekBy,
+                            )
                         },
                     )
                 },
@@ -298,26 +295,10 @@ internal fun InlineVideoViewport(
                     }
                 }
             }
-            AnimatedVisibility(
-                visible = seekFeedback != null,
-                enter = fadeIn(tween(100)),
-                exit = fadeOut(tween(200)),
-                modifier = Modifier.align(Alignment.Center),
-            ) {
-                seekFeedback?.let { label ->
-                    Surface(
-                        shape = CircleShape,
-                        color = Color.Black.copy(alpha = 0.7f),
-                    ) {
-                        Text(
-                            text = label,
-                            style = MaterialTheme.typography.labelLarge,
-                            color = Color.White,
-                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 7.dp),
-                        )
-                    }
-                }
-            }
+            SkipFeedbackOverlay(
+                feedback = skipFeedbackState.value,
+                cornerRadius = 24.dp,
+            )
             Surface(
                 onClick = onEnterFullscreen,
                 shape = CircleShape,
@@ -379,12 +360,13 @@ internal fun FullscreenVideoPlayer(
         }
     }
 
+    val skipIntervalSeconds by rememberSkipIntervalSeconds()
+    val latestSkipIntervalSeconds by rememberUpdatedState(skipIntervalSeconds)
     var controlsVisible by remember { mutableStateOf(true) }
     var interactionTick by remember { mutableIntStateOf(0) }
     var dragging by remember { mutableStateOf(false) }
     var dragValue by remember { mutableFloatStateOf(0f) }
-    var seekFeedback by remember { mutableStateOf<String?>(null) }
-    var feedbackTick by remember { mutableIntStateOf(0) }
+    val skipFeedbackState = rememberSkipFeedback(song.id)
 
     var position by rememberPositionMs(vm, song.id, state.isPlaying)
     val duration = (if (state.durationMs > 0) state.durationMs else song.durationMs).coerceAtLeast(1)
@@ -401,12 +383,6 @@ internal fun FullscreenVideoPlayer(
             controlsVisible = false
         }
     }
-    LaunchedEffect(feedbackTick) {
-        if (seekFeedback != null) {
-            delay(SEEK_FEEDBACK_MS)
-            seekFeedback = null
-        }
-    }
 
     Box(
         modifier = Modifier
@@ -419,10 +395,13 @@ internal fun FullscreenVideoPlayer(
                         interactionTick++
                     },
                     onDoubleTap = { offset ->
-                        val backward = offset.x < size.width / 2f
-                        vm.seekBy(if (backward) -SEEK_STEP_MS else SEEK_STEP_MS)
-                        seekFeedback = if (backward) "-10s" else "+10s"
-                        feedbackTick++
+                        val direction = if (offset.x < size.width / 2f) -1 else 1
+                        performSkipTap(
+                            feedbackState = skipFeedbackState,
+                            direction = direction,
+                            intervalSeconds = latestSkipIntervalSeconds,
+                            seekBy = vm::seekBy,
+                        )
                     },
                 )
             },
@@ -458,25 +437,11 @@ internal fun FullscreenVideoPlayer(
             }
         }
 
-        AnimatedVisibility(
-            visible = seekFeedback != null,
-            enter = fadeIn(tween(100)),
-            exit = fadeOut(tween(200)),
-        ) {
-            seekFeedback?.let { label ->
-                Surface(
-                    shape = CircleShape,
-                    color = Color.Black.copy(alpha = 0.72f),
-                ) {
-                    Text(
-                        text = label,
-                        style = MaterialTheme.typography.titleMedium,
-                        color = Color.White,
-                        modifier = Modifier.padding(horizontal = 18.dp, vertical = 9.dp),
-                    )
-                }
-            }
-        }
+        SkipFeedbackOverlay(
+            feedback = skipFeedbackState.value,
+            large = true,
+            edgeAligned = true,
+        )
 
         AnimatedVisibility(
             visible = controlsVisible,
@@ -576,14 +541,19 @@ internal fun FullscreenVideoPlayer(
                     }
                     IconButton(
                         onClick = {
-                            vm.seekBy(-SEEK_STEP_MS)
+                            performSkipTap(
+                                feedbackState = skipFeedbackState,
+                                direction = -1,
+                                intervalSeconds = latestSkipIntervalSeconds,
+                                seekBy = vm::seekBy,
+                            )
                             interactionTick++
                         },
                         modifier = Modifier.size(48.dp),
                     ) {
                         Icon(
-                            painterResource(R.drawable.ic_replay_10),
-                            contentDescription = "Rewind 10 seconds",
+                            painterResource(R.drawable.ic_replay),
+                            contentDescription = "Rewind ${skipIntervalLabel(skipIntervalSeconds)}",
                             tint = Color.White,
                             modifier = Modifier.size(28.dp),
                         )
@@ -608,14 +578,19 @@ internal fun FullscreenVideoPlayer(
                     }
                     IconButton(
                         onClick = {
-                            vm.seekBy(SEEK_STEP_MS)
+                            performSkipTap(
+                                feedbackState = skipFeedbackState,
+                                direction = 1,
+                                intervalSeconds = latestSkipIntervalSeconds,
+                                seekBy = vm::seekBy,
+                            )
                             interactionTick++
                         },
                         modifier = Modifier.size(48.dp),
                     ) {
                         Icon(
-                            painterResource(R.drawable.ic_forward_10),
-                            contentDescription = "Forward 10 seconds",
+                            painterResource(R.drawable.ic_forward),
+                            contentDescription = "Forward ${skipIntervalLabel(skipIntervalSeconds)}",
                             tint = Color.White,
                             modifier = Modifier.size(28.dp),
                         )

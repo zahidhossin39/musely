@@ -10,6 +10,7 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -40,6 +41,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -70,11 +72,14 @@ private const val PAUSED_ART_SCALE = 0.88f
 fun NowPlayingScreen(vm: MainViewModel, songActions: SongActionsUi, onClose: () -> Unit) {
     val state by vm.playback.collectAsStateWithLifecycle()
     val starredIds by vm.starredIds.collectAsStateWithLifecycle()
+    val skipIntervalSeconds by rememberSkipIntervalSeconds()
+    val latestSkipIntervalSeconds by rememberUpdatedState(skipIntervalSeconds)
     val song = state.song ?: return
     val isStarred = song.id in starredIds
     val colors = MaterialTheme.colorScheme
     val spotlight = LocalSpotlight.current
     var isFullscreen by rememberSaveable { mutableStateOf(false) }
+    val skipFeedbackState = rememberSkipFeedback(song.id)
 
     val showInlineVideo = song.isVideo && state.videoMode == VideoPlaybackMode.Video
 
@@ -142,18 +147,44 @@ fun NowPlayingScreen(vm: MainViewModel, songActions: SongActionsUi, onClose: () 
                             onEnterFullscreen = { isFullscreen = true },
                         )
                     } else {
-                        Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                            AlbumArt(
-                                song.albumId,
+                        Box(
+                            Modifier
+                                .fillMaxSize()
+                                .pointerInput(song.id) {
+                                    detectTapGestures(
+                                        onDoubleTap = { offset ->
+                                            val direction = if (offset.x < size.width / 2f) -1 else 1
+                                            performSkipTap(
+                                                feedbackState = skipFeedbackState,
+                                                direction = direction,
+                                                intervalSeconds = latestSkipIntervalSeconds,
+                                                seekBy = vm::seekBy,
+                                            )
+                                        },
+                                    )
+                                },
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Box(
                                 Modifier
                                     .aspectRatio(1f)
-                                    .graphicsLayer { scaleX = artScale; scaleY = artScale }
-                                    .shadow(32.dp, artShape, ambientColor = colors.primary, spotColor = colors.primary),
-                                songId = song.id,
-                                large = true,
-                                corner = 28.dp,
-                                isVideo = song.isVideo,
-                            )
+                                    .graphicsLayer { scaleX = artScale; scaleY = artScale },
+                            ) {
+                                AlbumArt(
+                                    song.albumId,
+                                    Modifier
+                                        .fillMaxSize()
+                                        .shadow(32.dp, artShape, ambientColor = colors.primary, spotColor = colors.primary),
+                                    songId = song.id,
+                                    large = true,
+                                    corner = 28.dp,
+                                    isVideo = song.isVideo,
+                                )
+                                SkipFeedbackOverlay(
+                                    feedback = skipFeedbackState.value,
+                                    cornerRadius = 28.dp,
+                                )
+                            }
                         }
                     }
                 }
