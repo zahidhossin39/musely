@@ -230,3 +230,21 @@ fun List<Song>.search(query: String): List<Song> {
     if (words.isEmpty()) return this
     return filter { song -> words.all { it in song.searchKey } }
 }
+
+/**
+ * Pins starred tracks at the top following [starredOrder] (first-starred first),
+ * keeping all unstarred tracks below in their existing order.
+ */
+fun List<Song>.sortStarredFirst(starredOrder: List<Long>): List<Song> {
+    if (starredOrder.isEmpty() || size <= 1) return this
+    val rankById = HashMap<Long, Int>(starredOrder.size)
+    starredOrder.forEachIndexed { index, id -> rankById.putIfAbsent(id, index) }
+    val starred = ArrayList<Song>()
+    val unstarred = ArrayList<Song>(size)
+    for (song in this) {
+        if (song.id in rankById) starred += song else unstarred += song
+    }
+    if (starred.isEmpty()) return this
+    starred.sortBy { rankById[it.id] }
+    return starred + unstarred
+}

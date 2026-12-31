@@ -155,4 +155,19 @@ class LibraryTest {
 
         assertEquals(listOf(tracks[1]), tracks.search("encore movies"))
     }
+
+    @Test
+    fun sortStarredFirst_pinsStarredTracksInFirstComeFirstServedOrder() {
+        val alpha = song(id = 1L, title = "Alpha")
+        val beta = song(id = 2L, title = "Beta")
+        val gamma = song(id = 3L, title = "Gamma")
+        val video = song(id = videoTrackId(9L), title = "Live Clip", isVideo = true)
+        val all = listOf(alpha, beta, gamma, video)
+
+        assertEquals(all, all.sortStarredFirst(emptyList()))
+        assertEquals(
+            listOf(gamma, video, alpha, beta),
+            all.sortStarredFirst(listOf(gamma.id, 999L, video.id, gamma.id)),
+        )
+    }
 }

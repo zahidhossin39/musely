@@ -208,8 +208,8 @@ fun buildPlaylistsWithStarred(state: LibraryUserState): List<Playlist> {
 /**
  * Thread-safe, atomically-persisted store for user playlists, starred songs, and hidden songs.
  *
- * Ordering policy for [LibraryUserState.starredSongIds]: newly starred songs are prepended to the
- * front of the list so the most recently liked track appears first in "Liked Music".
+ * Ordering policy for [LibraryUserState.starredSongIds]: newly starred songs are appended to the
+ * end of the list so starred tracks follow first-come, first-served order (first starred on top).
  */
 class PlaylistStore private constructor(
     private val directory: File,
@@ -284,8 +284,8 @@ class PlaylistStore private constructor(
             val existing = current.starredSongIds.toHashSet()
             val toAdd = songIds.distinct().filter { it !in existing }
             if (toAdd.isEmpty()) return false
-            // Prepend newly starred songs (most recently added first).
-            val updatedStarred = toAdd.reversed() + current.starredSongIds
+            // Append newly starred songs in first-come, first-served order (first starred on top).
+            val updatedStarred = current.starredSongIds + toAdd
             saveLocked(current.copy(starredSongIds = updatedStarred))
             return true
         }
@@ -374,7 +374,7 @@ class PlaylistStore private constructor(
 
     /**
      * Toggles the starred state of [songId] and returns the new `isStarred` value.
-     * Newly starred songs are prepended to the front of [LibraryUserState.starredSongIds].
+     * Newly starred songs are appended so [LibraryUserState.starredSongIds] stays first-come, first-served.
      */
     fun toggleStar(songId: Long): Boolean = synchronized(lock) {
         val current = loadLocked()
@@ -382,7 +382,7 @@ class PlaylistStore private constructor(
         val updatedStarred = if (isCurrentlyStarred) {
             current.starredSongIds.filterNot { it == songId }
         } else {
-            listOf(songId) + current.starredSongIds
+            current.starredSongIds + songId
         }
         saveLocked(current.copy(starredSongIds = updatedStarred))
         !isCurrentlyStarred
@@ -393,7 +393,7 @@ class PlaylistStore private constructor(
         val isCurrentlyStarred = songId in current.starredSongIds
         if (starred == isCurrentlyStarred) return@synchronized
         val updatedStarred = if (starred) {
-            listOf(songId) + current.starredSongIds
+            current.starredSongIds + songId
         } else {
             current.starredSongIds.filterNot { it == songId }
         }

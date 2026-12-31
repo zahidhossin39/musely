@@ -147,29 +147,31 @@ class PlaylistStoreTest {
     }
 
     @Test
-    fun starredPlaylist_prependsNewestAndPinsFirstInBuildPlaylistsWithStarred() {
+    fun starredPlaylist_keepsFirstComeFirstServedOrderAndPinsFirstInBuildPlaylistsWithStarred() {
         val store = newStore()
         val custom = store.createPlaylist("Workout")!!
 
         assertTrue(store.toggleStar(10L))
         assertTrue(store.toggleStar(20L))
-        assertEquals(listOf(20L, 10L), store.loadState().starredSongIds)
+        assertEquals(listOf(10L, 20L), store.loadState().starredSongIds)
 
         assertFalse(store.toggleStar(10L))
         assertEquals(listOf(20L), store.loadState().starredSongIds)
 
         store.setStarred(30L, true)
         store.setStarred(30L, true)
-        assertEquals(listOf(30L, 20L), store.loadState().starredSongIds)
+        assertEquals(listOf(20L, 30L), store.loadState().starredSongIds)
+        assertTrue(store.addSongsToPlaylist(PlaylistStore.STARRED_PLAYLIST_ID, listOf(40L, 50L, 30L)))
+        assertEquals(listOf(20L, 30L, 40L, 50L), store.loadState().starredSongIds)
         store.setStarred(20L, false)
-        assertEquals(listOf(30L), store.loadState().starredSongIds)
+        assertEquals(listOf(30L, 40L, 50L), store.loadState().starredSongIds)
 
         val all = buildPlaylistsWithStarred(store.loadState())
         assertEquals(2, all.size)
         assertEquals(PlaylistStore.STARRED_PLAYLIST_ID, all[0].id)
         assertEquals(PlaylistStore.STARRED_PLAYLIST_NAME, all[0].name)
         assertTrue(all[0].isSystem)
-        assertEquals(listOf(30L), all[0].songIds)
+        assertEquals(listOf(30L, 40L, 50L), all[0].songIds)
         assertEquals(custom.id, all[1].id)
     }
 

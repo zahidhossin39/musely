@@ -132,13 +132,19 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         .map { it.hiddenSongIds }
         .stateIn(viewModelScope, SharingStarted.Eagerly, _userState.value.hiddenSongIds)
 
-    val songs: StateFlow<List<Song>> = combine(_allSongs, hiddenIds) { all, hidden ->
-        if (hidden.isEmpty()) all else all.filterNot { it.id in hidden }
+    private val starredOrder: StateFlow<List<Long>> = _userState
+        .map { it.starredSongIds }
+        .stateIn(viewModelScope, SharingStarted.Eagerly, _userState.value.starredSongIds)
+
+    val songs: StateFlow<List<Song>> = combine(_allSongs, hiddenIds, starredOrder) { all, hidden, order ->
+        val visible = if (hidden.isEmpty()) all else all.filterNot { it.id in hidden }
+        visible.sortStarredFirst(order)
     }.flowOn(Dispatchers.Default)
         .stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
 
-    val videos: StateFlow<List<Song>> = combine(_allVideos, hiddenIds) { all, hidden ->
-        if (hidden.isEmpty()) all else all.filterNot { it.id in hidden }
+    val videos: StateFlow<List<Song>> = combine(_allVideos, hiddenIds, starredOrder) { all, hidden, order ->
+        val visible = if (hidden.isEmpty()) all else all.filterNot { it.id in hidden }
+        visible.sortStarredFirst(order)
     }.flowOn(Dispatchers.Default)
         .stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
 
@@ -165,8 +171,9 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
 
     val query = MutableStateFlow("")
 
-    val results: StateFlow<List<Song>> = combine(allVisibleTracks, query) { tracks, q -> tracks.search(q) }
-        .flowOn(Dispatchers.Default)
+    val results: StateFlow<List<Song>> = combine(allVisibleTracks, query, starredOrder) { tracks, q, order ->
+        tracks.search(q).sortStarredFirst(order)
+    }.flowOn(Dispatchers.Default)
         .stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
 
     val albums: StateFlow<List<Album>> = songs.map { it.toAlbums() }
