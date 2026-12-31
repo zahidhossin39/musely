@@ -36,7 +36,10 @@ class DownloadsViewModel(app: Application) : AndroidViewModel(app) {
         .map { list -> list.any { it.state.isActive } }
         .stateIn(viewModelScope, SharingStarted.Eagerly, false)
 
-    private val _defaultFormat = MutableStateFlow(DownloadFormat.fromName(prefs.getString(KEY_FORMAT, null)))
+    private val _defaultFormat = MutableStateFlow(
+        DownloadFormat.fromName(prefs.getString(KEY_FORMAT, null))
+            .let { if (it == DownloadFormat.Image) DownloadFormat.Audio else it },
+    )
     val defaultFormat: StateFlow<DownloadFormat> = _defaultFormat
 
     private val _videoQuality = MutableStateFlow(VideoQuality.fromName(prefs.getString(KEY_VIDEO_QUALITY, null)))
@@ -49,8 +52,9 @@ class DownloadsViewModel(app: Application) : AndroidViewModel(app) {
     private var lookupJob: Job? = null
 
     fun setDefaultFormat(format: DownloadFormat) {
-        _defaultFormat.value = format
-        prefs.edit { putString(KEY_FORMAT, format.name) }
+        val safe = if (format == DownloadFormat.Image) DownloadFormat.Audio else format
+        _defaultFormat.value = safe
+        prefs.edit { putString(KEY_FORMAT, safe.name) }
     }
 
     fun setVideoQuality(quality: VideoQuality) {
@@ -63,7 +67,7 @@ class DownloadsViewModel(app: Application) : AndroidViewModel(app) {
         input.value = text.trim()
         lookupJob?.cancel()
         when (val parsed = MediaLinkParser.parse(text)) {
-            ParsedLink.NoLink -> _lookup.value = LinkLookup.Error("Paste a link from YouTube, YouTube Music or Spotify.")
+            ParsedLink.NoLink -> _lookup.value = LinkLookup.Error("Paste a link from YouTube, YouTube Music, Spotify or Pinterest.")
             is ParsedLink.Unsupported -> _lookup.value = LinkLookup.Error(parsed.reason)
             is ParsedLink.Supported -> {
                 _lookup.value = LinkLookup.Loading(parsed.link.source)
@@ -91,7 +95,19 @@ class DownloadsViewModel(app: Application) : AndroidViewModel(app) {
     fun download(media: ResolvedMedia, format: DownloadFormat, playlistId: String?): Int {
         val batchId = if (media.isCollection) DownloadCenter.newId() else null
         val quality = _videoQuality.value
-        val requests = media.entries.map { entry ->
+        val selectedEntries = if (media.link.source == MediaSource.Pinterest) {
+            val wantImage = format == DownloadFormat.Image
+            val matched = media.entries.firstOrNull { (it.source as? DownloadSource.DirectMedia)?.isImage == wantImage }
+                ?: media.entries.first()
+            listOf(matched)
+        } else {
+            media.entries
+        }
+        val requests = selectedEntries.map { entry ->
+            val effectiveFormat = when (val src = entry.source) {
+                is DownloadSource.DirectMedia -> if (src.isImage) DownloadFormat.Image else DownloadFormat.Video
+                else -> format
+            }
             DownloadRequest(
                 id = DownloadCenter.newId(),
                 title = entry.title,
@@ -101,9 +117,9 @@ class DownloadsViewModel(app: Application) : AndroidViewModel(app) {
                 durationMs = entry.durationMs,
                 source = entry.source,
                 origin = media.link.source,
-                format = format,
+                format = effectiveFormat,
                 quality = quality,
-                playlistId = playlistId,
+                playlistId = if (effectiveFormat == DownloadFormat.Image) null else playlistId,
                 batchId = batchId,
             )
         }

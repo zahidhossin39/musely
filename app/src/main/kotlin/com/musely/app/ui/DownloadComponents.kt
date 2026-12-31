@@ -48,6 +48,7 @@ import com.musely.app.R
 import com.musely.app.Song
 import com.musely.app.download.DownloadFormat
 import com.musely.app.download.DownloadItem
+import com.musely.app.download.DownloadSource
 import com.musely.app.download.DownloadState
 import com.musely.app.download.MediaSource
 import com.musely.app.download.ResolvedMedia
@@ -65,7 +66,11 @@ internal fun downloadStatusText(state: DownloadState, format: DownloadFormat): S
     } else {
         formatFileSize(state.downloadedBytes)
     }
-    DownloadState.Processing -> if (format == DownloadFormat.Video) "Merging and saving…" else "Saving to your library…"
+    DownloadState.Processing -> when (format) {
+        DownloadFormat.Video -> "Merging and saving…"
+        DownloadFormat.Image -> "Saving image…"
+        DownloadFormat.Audio -> "Saving to your library…"
+    }
     is DownloadState.Completed -> "${format.label} · ${formatFileSize(state.sizeBytes)}"
     is DownloadState.Failed -> state.message
     DownloadState.Canceled -> "Canceled"
@@ -106,7 +111,7 @@ internal fun LinkInputCard(
                 value = value,
                 onValueChange = onValueChange,
                 modifier = Modifier.fillMaxWidth(),
-                placeholder = { Text("Paste a YouTube, YouTube Music or Spotify link") },
+                placeholder = { Text("Paste a YouTube, Spotify or Pinterest link") },
                 leadingIcon = { Icon(painterResource(R.drawable.ic_link), contentDescription = null) },
                 trailingIcon = {
                     if (value.isEmpty()) {
@@ -245,17 +250,40 @@ internal fun DownloadPreviewCard(
             }
 
             Spacer(Modifier.height(16.dp))
-            SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth()) {
-                DownloadFormat.entries.forEachIndexed { index, option ->
-                    SegmentedButton(
-                        selected = option == format,
-                        onClick = { onFormatChange(option) },
-                        shape = SegmentedButtonDefaults.itemShape(index, DownloadFormat.entries.size),
-                        label = { Text(if (option == DownloadFormat.Audio) "Audio (M4A)" else "Video (MP4)") },
-                    )
+            val isPinterest = media.link.source == MediaSource.Pinterest
+            val formatOptions = if (isPinterest) {
+                buildList {
+                    if (media.entries.any { (it.source as? DownloadSource.DirectMedia)?.isImage == false }) {
+                        add(DownloadFormat.Video)
+                    }
+                    if (media.entries.any { (it.source as? DownloadSource.DirectMedia)?.isImage == true }) {
+                        add(DownloadFormat.Image)
+                    }
+                }
+            } else {
+                listOf(DownloadFormat.Audio, DownloadFormat.Video)
+            }
+            if (formatOptions.size > 1) {
+                SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth()) {
+                    formatOptions.forEachIndexed { index, option ->
+                        SegmentedButton(
+                            selected = option == format,
+                            onClick = { onFormatChange(option) },
+                            shape = SegmentedButtonDefaults.itemShape(index, formatOptions.size),
+                            label = {
+                                Text(
+                                    when (option) {
+                                        DownloadFormat.Audio -> "Audio (M4A)"
+                                        DownloadFormat.Video -> "Video (MP4)"
+                                        DownloadFormat.Image -> if (isPinterest && formatOptions.size > 1) "Cover image" else "Image"
+                                    },
+                                )
+                            },
+                        )
+                    }
                 }
             }
-            if (format == DownloadFormat.Video) {
+            if (format == DownloadFormat.Video && !isPinterest) {
                 Spacer(Modifier.height(8.dp))
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     VideoQuality.entries.forEach { quality ->
@@ -358,7 +386,9 @@ internal fun DownloadRow(
             DownloadState.Queued, DownloadState.Preparing, is DownloadState.Downloading, DownloadState.Processing ->
                 IconButton(onClick = onCancel) { Icon(painterResource(R.drawable.ic_close), "Cancel download") }
             is DownloadState.Completed -> {
-                IconButton(onClick = onPlay, enabled = song != null) { Icon(painterResource(R.drawable.ic_play), "Play") }
+                if (!state.isImage) {
+                    IconButton(onClick = onPlay, enabled = song != null) { Icon(painterResource(R.drawable.ic_play), "Play") }
+                }
                 IconButton(onClick = onOpen) { Icon(painterResource(R.drawable.ic_more_vert), "More options") }
             }
             is DownloadState.Failed, DownloadState.Canceled -> {

@@ -34,9 +34,11 @@ import com.musely.app.MainViewModel
 import com.musely.app.R
 import com.musely.app.Song
 import com.musely.app.download.DownloadFormat
+import com.musely.app.download.DownloadSource
 import com.musely.app.download.DownloadState
 import com.musely.app.download.DownloadsViewModel
 import com.musely.app.download.LinkLookup
+import com.musely.app.download.MediaSource
 import com.musely.app.download.ResolvedMedia
 import com.musely.app.download.VideoQuality
 import com.musely.app.download.isActive
@@ -136,7 +138,7 @@ internal fun DownloadsScreen(
                 SectionHeader("Downloaded", actionLabel = "Clear list", onAction = downloads::clearFinished)
             }
             items(finished, key = { "finished-${it.request.id}" }) { item ->
-                val song = (item.state as? DownloadState.Completed)?.let { tracksById[it.trackId] }
+                val song = (item.state as? DownloadState.Completed)?.takeUnless { it.isImage }?.let { tracksById[it.trackId] }
                 DownloadRow(
                     item = item,
                     song = song,
@@ -152,8 +154,8 @@ internal fun DownloadsScreen(
             item(key = "empty") {
                 StateMessage(
                     title = "Nothing downloaded yet",
-                    body = "Paste a link above, or share one from YouTube, YouTube Music or Spotify. " +
-                        "Songs land in Music/Musely and show up in your library.",
+                    body = "Paste a link above, or share one from YouTube, YouTube Music, Spotify or Pinterest. " +
+                        "Music, videos and images land in Music/Musely, Movies/Musely and Pictures/Musely.",
                     iconRes = R.drawable.ic_download,
                 )
             }
@@ -170,7 +172,18 @@ private fun PreviewSection(
     onCancel: () -> Unit,
     onDownload: (format: DownloadFormat, playlistName: String?) -> Unit,
 ) {
-    var format by remember(media) { mutableStateOf(defaultFormat) }
+    val initialFormat = remember(media, defaultFormat) {
+        if (media.link.source == MediaSource.Pinterest) {
+            if (media.entries.any { (it.source as? DownloadSource.DirectMedia)?.isImage == false }) {
+                DownloadFormat.Video
+            } else {
+                DownloadFormat.Image
+            }
+        } else {
+            defaultFormat
+        }
+    }
+    var format by remember(media) { mutableStateOf(initialFormat) }
     var saveAsPlaylist by remember(media) { mutableStateOf(media.isCollection) }
     var playlistName by remember(media) { mutableStateOf(media.title) }
     DownloadPreviewCard(

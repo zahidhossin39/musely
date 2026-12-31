@@ -71,6 +71,72 @@ internal object MediaFetcher {
         return PreparedMedia(output, "mp4", "video/mp4", isVideo = true, taggable = true, sourceThumbnailUrl = streams.thumbnailUrl)
     }
 
+    suspend fun fetchDirectMedia(
+        source: DownloadSource.DirectMedia,
+        workDir: File,
+        progress: Progress,
+    ): PreparedMedia {
+        val candidates = listOfNotNull(source.url, source.fallbackUrl)
+        var lastError: Exception? = null
+        for (url in candidates) {
+            val part = File(workDir, "direct.part")
+            part.delete()
+            try {
+                val conn = Http.open(url, HostPolicy.PinterestMedia)
+                try {
+                    val code = conn.responseCode
+                    if (code !in 200..299) {
+                        throw ResolveException("Download failed (HTTP $code).")
+                    }
+                    val (ext, mime) = PinterestParser.mimeTypeForUrl(
+                        url = conn.url.toString(),
+                        contentTypeHeader = conn.contentType,
+                        isImage = source.isImage,
+                    )
+                    val total = conn.contentLengthLong
+                    val maxBytes = if (source.isImage) 40L * 1024L * 1024L else 250L * 1024L * 1024L
+                    var got = 0L
+                    conn.inputStream.use { input ->
+                        part.outputStream().use { out ->
+                            val buf = ByteArray(64 * 1024)
+                            while (true) {
+                                val read = input.read(buf)
+                                if (read < 0) break
+                                got += read
+                                if (got > maxBytes) {
+                                    throw ResolveException("File is too large to download.")
+                                }
+                                out.write(buf, 0, read)
+                                progress.report("direct", got, total)
+                            }
+                        }
+                    }
+                    val finalFile = File(workDir, "direct.$ext")
+                    if (finalFile.exists()) finalFile.delete()
+                    if (!part.renameTo(finalFile)) {
+                        part.copyTo(finalFile, overwrite = true)
+                        part.delete()
+                    }
+                    return PreparedMedia(
+                        file = finalFile,
+                        extension = ext,
+                        mimeType = mime,
+                        isVideo = !source.isImage,
+                        taggable = false,
+                        sourceThumbnailUrl = null,
+                    )
+                } finally {
+                    conn.disconnect()
+                }
+            } catch (e: Exception) {
+                part.delete()
+                lastError = e
+            }
+        }
+        throw (lastError as? ResolveException)
+            ?: ResolveException(lastError?.message ?: "Couldn't download this Pinterest media.", lastError)
+    }
+
     private fun sameVariant(a: StreamCandidate, b: StreamCandidate): Boolean =
         a.suffix == b.suffix && a.codec == b.codec && a.bitrate == b.bitrate && a.height == b.height && a.fps == b.fps
 

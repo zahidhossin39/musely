@@ -9,6 +9,7 @@ enum class MediaSource(val label: String) {
     YouTube("YouTube"),
     YouTubeMusic("YouTube Music"),
     Spotify("Spotify"),
+    Pinterest("Pinterest"),
 }
 
 /** A link Musely knows how to download from, normalised to the parts that matter. */
@@ -47,6 +48,15 @@ sealed interface MediaLink {
     data class SpotifyShortLink(override val url: String) : MediaLink {
         override val source get() = MediaSource.Spotify
     }
+
+    data class PinterestPin(val pinId: String, override val url: String) : MediaLink {
+        override val source get() = MediaSource.Pinterest
+    }
+
+    /** `pin.it` share links; followed to discover the canonical Pinterest pin URL. */
+    data class PinterestShortLink(override val url: String) : MediaLink {
+        override val source get() = MediaSource.Pinterest
+    }
 }
 
 /** Outcome of reading pasted or shared text. */
@@ -70,11 +80,15 @@ object MediaLinkParser {
     private val youtubeMusicHosts = setOf("music.youtube.com")
     private val spotifyHosts = setOf("open.spotify.com", "play.spotify.com")
     private val spotifyShortHosts = setOf("spotify.link", "spoti.fi")
+    private val pinterestShortHosts = setOf("pin.it")
+    private val pinterestHostPattern = Regex("""^(?:[a-z0-9-]+\.)?pinterest\.[a-z.]{2,6}$""")
+    private val pinterestPinIdPattern = Regex("""([0-9A-Za-z_-]{5,})$""")
 
-    const val UNSUPPORTED_SITE = "Only YouTube, YouTube Music and Spotify links are supported."
+    const val UNSUPPORTED_SITE = "Only YouTube, YouTube Music, Spotify and Pinterest links are supported."
     const val UNSUPPORTED_MIX = "YouTube Mixes are endless radios and can't be downloaded. Share a regular playlist instead."
     const val UNSUPPORTED_YTM_PAGE = "Open the album or playlist in YouTube Music and share it from there."
     const val UNSUPPORTED_SPOTIFY_PAGE = "Share a Spotify track, album or playlist."
+    const val UNSUPPORTED_PINTEREST_PAGE = "Share a Pinterest pin link (for example pinterest.com/pin/… or pin.it/…)."
 
     /** The first http(s) URL in [text], with trailing sentence punctuation removed. */
     fun extractUrl(text: String): String? =
@@ -102,8 +116,22 @@ object MediaLinkParser {
             host in spotifyHosts -> parseSpotify(segments)
             host in spotifyShortHosts && segments.isNotEmpty() ->
                 ParsedLink.Supported(MediaLink.SpotifyShortLink(raw))
+            host in pinterestShortHosts && segments.isNotEmpty() ->
+                ParsedLink.Supported(MediaLink.PinterestShortLink(raw))
+            pinterestHostPattern.matches(host) -> parsePinterest(segments, host)
             else -> ParsedLink.Unsupported(UNSUPPORTED_SITE)
         }
+    }
+
+    private fun parsePinterest(segments: List<String>, host: String): ParsedLink {
+        val pinKeywordIndex = segments.indexOfFirst { it.equals("pin", ignoreCase = true) }
+        val rawId = if (pinKeywordIndex >= 0) segments.getOrNull(pinKeywordIndex + 1) else null
+        if (rawId.isNullOrBlank()) return ParsedLink.Unsupported(UNSUPPORTED_PINTEREST_PAGE)
+        val afterSlug = rawId.substringAfterLast("--")
+        val pinId = pinterestPinIdPattern.find(afterSlug)?.groupValues?.getOrNull(1)
+            ?: return ParsedLink.Unsupported(UNSUPPORTED_PINTEREST_PAGE)
+        val canonicalUrl = "https://$host/pin/$pinId/"
+        return ParsedLink.Supported(MediaLink.PinterestPin(pinId = pinId, url = canonicalUrl))
     }
 
     private fun parseYouTube(segments: List<String>, query: Map<String, String>, music: Boolean): ParsedLink {

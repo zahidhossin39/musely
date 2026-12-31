@@ -94,4 +94,24 @@ class MediaLinkParserTest {
         assertEquals("https://youtu.be/dQw4w9WgXcQ", MediaLinkParser.extractUrl("watch (https://youtu.be/dQw4w9WgXcQ)!"))
         assertNull(MediaLinkParser.extractUrl("nothing here"))
     }
+
+    @Test
+    fun `pinterest pins, slugged pins, regional hosts, and short links are recognised`() {
+        assertEquals(
+            MediaLink.PinterestPin("1234567890123", "https://www.pinterest.com/pin/1234567890123/"),
+            supported("https://www.pinterest.com/pin/1234567890123/"),
+        )
+        assertEquals(
+            MediaLink.PinterestPin("9876543210", "https://pinterest.co.uk/pin/9876543210/"),
+            supported("https://pinterest.co.uk/pin/cool-poster--9876543210/?invite_code=abc"),
+        )
+        assertEquals(
+            MediaLink.PinterestShortLink("https://pin.it/5AbCdEf"),
+            supported("Check this out https://pin.it/5AbCdEf!"),
+        )
+        assertEquals(
+            MediaLinkParser.UNSUPPORTED_PINTEREST_PAGE,
+            unsupportedReason("https://www.pinterest.com/explore/"),
+        )
+    }
 }

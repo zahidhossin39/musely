@@ -1,7 +1,9 @@
 package com.musely.app.ui
 
+import android.content.ContentUris
 import android.content.Context
 import android.content.Intent
+import android.provider.MediaStore
 import androidx.annotation.DrawableRes
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Column
@@ -57,6 +59,7 @@ internal fun DownloadActionsSheet(
 ) {
     val colors = MaterialTheme.colorScheme
     val spotlight = LocalSpotlight.current
+    val context = androidx.compose.ui.platform.LocalContext.current
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
@@ -83,7 +86,23 @@ internal fun DownloadActionsSheet(
             }
             HorizontalDivider(Modifier.padding(vertical = 8.dp), color = colors.outlineVariant.copy(alpha = 0.5f))
 
-            if (song == null) {
+            val isImage = (item.state as? DownloadState.Completed)?.isImage == true || item.request.format == DownloadFormat.Image
+            if (isImage) {
+                val imageTrackId = (item.state as? DownloadState.Completed)?.trackId
+                ActionRow(R.drawable.ic_open_in_new, "Open image") {
+                    onDismiss()
+                    if (imageTrackId != null && imageTrackId >= 0L) {
+                        val uri = ContentUris.withAppendedId(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, imageTrackId)
+                        runCatching {
+                            context.startActivity(
+                                Intent(Intent.ACTION_VIEW)
+                                    .setDataAndType(uri, "image/*")
+                                    .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION),
+                            )
+                        }
+                    }
+                }
+            } else if (song == null) {
                 Row(Modifier.padding(horizontal = 24.dp, vertical = 14.dp), verticalAlignment = Alignment.CenterVertically) {
                     CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp, color = spotlight.container)
                     Spacer(Modifier.width(16.dp))
@@ -149,8 +168,10 @@ internal fun DownloadActionsHost(
         LaunchedEffect(downloadId) { onClose() }
         return
     }
-    val trackId = (item.state as? DownloadState.Completed)?.trackId
-    val song = trackId?.let { id -> songs.firstOrNull { it.id == id } ?: videos.firstOrNull { it.id == id } }
+    val completed = item.state as? DownloadState.Completed
+    val song = completed?.takeUnless { it.isImage }?.let { done ->
+        songs.firstOrNull { it.id == done.trackId } ?: videos.firstOrNull { it.id == done.trackId }
+    }
     DownloadActionsSheet(
         item = item,
         song = song,
@@ -163,8 +184,11 @@ internal fun DownloadActionsHost(
     )
 }
 
-internal fun savedLocation(format: DownloadFormat): String =
-    if (format == DownloadFormat.Video) "Movies/Musely" else "Music/Musely"
+internal fun savedLocation(format: DownloadFormat): String = when (format) {
+    DownloadFormat.Video -> "Movies/Musely"
+    DownloadFormat.Image -> "Pictures/Musely"
+    DownloadFormat.Audio -> "Music/Musely"
+}
 
 /** Opens the system share sheet for a downloaded track. */
 internal fun shareTrack(context: Context, song: Song) {
