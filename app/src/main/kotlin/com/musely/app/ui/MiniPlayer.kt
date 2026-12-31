@@ -29,9 +29,12 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -62,7 +65,8 @@ import kotlinx.coroutines.launch
 val MiniPlayerReserve = 112.dp
 
 private class MiniPlayerDragState {
-    var dragOffset: Float = 0f
+    var isDragging: Boolean by mutableStateOf(false)
+    var dragOffsetX: Float by mutableFloatStateOf(0f)
     var crossedThreshold: Boolean = false
     var animJob: Job? = null
 }
@@ -89,20 +93,19 @@ fun MiniPlayer(vm: MainViewModel, state: PlaybackState, onOpen: () -> Unit, modi
 
     val offsetX = remember { Animatable(0f) }
     val dragState = remember { MiniPlayerDragState() }
-    val isTrackVisible by remember { derivedStateOf { abs(offsetX.value) > 0.5f } }
+    val displayOffsetX by remember {
+        derivedStateOf { if (dragState.isDragging) dragState.dragOffsetX else offsetX.value }
+    }
+    val isTrackVisible by remember { derivedStateOf { abs(displayOffsetX) > 0.5f } }
 
     val draggableState = rememberDraggableState { delta ->
-        val next = clampMiniPlayerDrag(dragState.dragOffset + delta, currentMaxDragPx)
-        dragState.dragOffset = next
+        val next = clampMiniPlayerDrag(dragState.dragOffsetX + delta, currentMaxDragPx)
+        dragState.dragOffsetX = next
         val crossed = abs(next) >= currentThresholdPx
         if (crossed && !dragState.crossedThreshold) {
             haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
         }
         dragState.crossedThreshold = crossed
-        dragState.animJob?.cancel()
-        dragState.animJob = scope.launch {
-            offsetX.snapTo(next)
-        }
     }
 
     Box(
@@ -123,7 +126,7 @@ fun MiniPlayer(vm: MainViewModel, state: PlaybackState, onOpen: () -> Unit, modi
                         .align(Alignment.CenterStart)
                         .padding(start = 14.dp)
                         .graphicsLayer {
-                            alpha = miniPlayerCueAlpha(offsetX.value, isPrevCue = true, thresholdPx = currentThresholdPx)
+                            alpha = miniPlayerCueAlpha(displayOffsetX, isPrevCue = true, thresholdPx = currentThresholdPx)
                         },
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
@@ -145,7 +148,7 @@ fun MiniPlayer(vm: MainViewModel, state: PlaybackState, onOpen: () -> Unit, modi
                         .align(Alignment.CenterEnd)
                         .padding(end = 14.dp)
                         .graphicsLayer {
-                            alpha = miniPlayerCueAlpha(offsetX.value, isPrevCue = false, thresholdPx = currentThresholdPx)
+                            alpha = miniPlayerCueAlpha(displayOffsetX, isPrevCue = false, thresholdPx = currentThresholdPx)
                         },
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
@@ -182,19 +185,19 @@ fun MiniPlayer(vm: MainViewModel, state: PlaybackState, onOpen: () -> Unit, modi
                         },
                     )
                 }
-                .graphicsLayer { translationX = offsetX.value }
+                .graphicsLayer { translationX = displayOffsetX }
                 .draggable(
                     state = draggableState,
                     orientation = Orientation.Horizontal,
                     onDragStarted = {
                         dragState.animJob?.cancel()
                         dragState.animJob = null
-                        dragState.dragOffset = offsetX.value
-                        dragState.crossedThreshold = abs(offsetX.value) >= currentThresholdPx
+                        dragState.dragOffsetX = displayOffsetX
+                        dragState.isDragging = true
+                        dragState.crossedThreshold = abs(dragState.dragOffsetX) >= currentThresholdPx
                     },
                     onDragStopped = { velocity ->
-                        val finalOffset = dragState.dragOffset
-                        dragState.dragOffset = 0f
+                        val finalOffset = dragState.dragOffsetX
                         dragState.crossedThreshold = false
                         when (resolveMiniPlayerSwipe(finalOffset, velocity, currentThresholdPx)) {
                             MiniPlayerSwipeAction.Next -> currentVm.next()
@@ -203,6 +206,9 @@ fun MiniPlayer(vm: MainViewModel, state: PlaybackState, onOpen: () -> Unit, modi
                         }
                         dragState.animJob?.cancel()
                         dragState.animJob = scope.launch {
+                            offsetX.snapTo(finalOffset)
+                            dragState.isDragging = false
+                            dragState.dragOffsetX = 0f
                             offsetX.animateTo(
                                 targetValue = 0f,
                                 animationSpec = spring(
