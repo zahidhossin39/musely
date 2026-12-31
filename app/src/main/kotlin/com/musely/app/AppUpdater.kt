@@ -118,6 +118,7 @@ data class UpdateInfo(
     val apkUrl: String,
     val releaseUrl: String,
     val releaseNotes: String,
+    val sha256Url: String? = null,
 )
 
 sealed interface UpdateStatus {
@@ -158,7 +159,8 @@ fun parseLatestReleaseJson(jsonText: String): UpdateInfo? {
         if (tagName.isEmpty()) return null
 
         val assets = root.optJSONArray("assets") ?: return null
-        val apkUrl = pickApkAssetUrl(assets) ?: return null
+        val (apkName, apkUrl) = pickApkAsset(assets) ?: return null
+        val sha256Url = pickSha256AssetUrl(assets, apkName)
 
         val version = parseSemVer(tagName)?.toString()
             ?: tagName.removePrefix("v").removePrefix("V")
@@ -171,14 +173,15 @@ fun parseLatestReleaseJson(jsonText: String): UpdateInfo? {
             apkUrl = apkUrl,
             releaseUrl = releaseUrl,
             releaseNotes = releaseNotes,
+            sha256Url = sha256Url,
         )
     } catch (_: Exception) {
         null
     }
 }
 
-private fun pickApkAssetUrl(assets: JSONArray): String? {
-    var fallbackApkUrl: String? = null
+private fun pickApkAsset(assets: JSONArray): Pair<String, String>? {
+    var fallback: Pair<String, String>? = null
     for (i in 0 until assets.length()) {
         val asset = assets.optJSONObject(i) ?: continue
         val name = asset.optString("name", "").trim()
@@ -188,13 +191,31 @@ private fun pickApkAssetUrl(assets: JSONArray): String? {
             continue
         }
         if (name.equals("Musely.apk", ignoreCase = true)) {
-            return url
+            return name to url
         }
-        if (fallbackApkUrl == null) {
-            fallbackApkUrl = url
+        if (fallback == null) {
+            fallback = name to url
         }
     }
-    return fallbackApkUrl
+    return fallback
+}
+
+private fun pickSha256AssetUrl(assets: JSONArray, apkName: String): String? {
+    val exactName = "$apkName.sha256"
+    var fallback: String? = null
+    for (i in 0 until assets.length()) {
+        val asset = assets.optJSONObject(i) ?: continue
+        val name = asset.optString("name", "").trim()
+        val url = asset.optString("browser_download_url", "").trim()
+        if (!url.startsWith("https://", ignoreCase = true)) continue
+        if (name.equals(exactName, ignoreCase = true)) {
+            return url
+        }
+        if (fallback == null && name.equals("Musely.apk.sha256", ignoreCase = true)) {
+            fallback = url
+        }
+    }
+    return fallback
 }
 
 /**
@@ -321,6 +342,8 @@ private fun checkViaRedirectFallback(
     )
     val apkUrl = candidates.firstOrNull { urlExists(it) }
         ?: return UpdateStatus.UpToDate(installedVersion)
+    val sha256Candidate = "$apkUrl.sha256"
+    val sha256Url = sha256Candidate.takeIf { urlExists(it) }
 
     return UpdateStatus.Available(
         UpdateInfo(
@@ -329,6 +352,7 @@ private fun checkViaRedirectFallback(
             apkUrl = apkUrl,
             releaseUrl = "https://github.com/$owner/$repo/releases/tag/$tag",
             releaseNotes = "",
+            sha256Url = sha256Url,
         )
     )
 }

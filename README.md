@@ -45,7 +45,7 @@ Musely turns the audio and video files already stored on your device into a fast
 - **Downloads from YouTube, YouTube Music & Spotify**: Paste a link on the **Downloads** tab or tap **Share → Musely** in those apps. Audio (the default) is saved as tagged `.m4a` with cover art; video is saved as `.mp4` up to your chosen quality. Single tracks, YouTube playlists, and Spotify albums/playlists are supported, optionally saved straight into a Musely playlist. Spotify audio is DRM-protected, so Musely matches each Spotify track on YouTube Music instead.
 - **Post-download options**: When a download finishes, play it, add it to a playlist or **Liked Music**, share it, view file info, or delete it right away. Downloads land in `Music/Musely` and `Movies/Musely` and appear in your library automatically.
 - **Track management**: Inspect per-item **File Info** (filename, path, video audio-track detection, size, MIME type, duration, bitrate, sample rate, and modified date), **Hide/Unhide** songs or videos from the library, or **Delete** files from device storage with scoped confirmation.
-- **Settings & GitHub Releases auto-updater**: The **Settings** tab checks `zahidhossin39/musely` GitHub Releases on launch, throttled resume, and on demand (with a badge on the tab when an update is available), then hands the APK URL to your browser via `Intent.ACTION_VIEW`. It also manages hidden tracks and links to permissions, source code, and issue reporting.
+- **Settings & in-app GitHub Releases updater**: Checks `zahidhossin39/musely` GitHub Releases on launch, throttled resume, and on demand (with a Settings badge and a dismissible floating banner), downloads the APK directly inside Musely with live progress and Cancel, verifies the published `.sha256` checksum, and hands it to Android's package installer (with an optional browser fallback). It also manages playback skip interval, hidden tracks, permissions, source code, and issue reporting.
 - **Instant multi-word search**: Filter across song titles, video titles, artists, and album names simultaneously in real time.
 - **Expressive Now Playing view**: Inline video viewport with a Material 3 **Video / Audio** toggle and fullscreen landscape mode, breathing cover art (`0.88x` spring settle when paused), a play/pause button with Material 3 corner-shape morphing, interactive scrubbing, shuffle and repeat (`Off` / `All` / `One`) toggles, and an **Up Next** queue preview.
 - **Floating Mini Player**: Persistent bottom card with live progress bar across library and detail screens.
@@ -66,7 +66,7 @@ Musely turns the audio and video files already stored on your device into a fast
 
 Musely's library, playlists, artwork decoding, and playback remain **offline** with zero ads, analytics, telemetry, or accounts. Musely connects to the internet only to:
 
-- check `zahidhossin39/musely` GitHub Releases for app updates (the APK opens in your browser; no `REQUEST_INSTALL_PACKAGES` permission is used), and
+- check `zahidhossin39/musely` GitHub Releases for app updates, download the release APK in-app, verify its `.sha256` checksum, and launch Android's package installer (`REQUEST_INSTALL_PACKAGES`; an optional browser fallback is also available), and
 - look up and download the YouTube, YouTube Music, or Spotify links **you** paste or share. Requests go only to YouTube/Google and Spotify servers, and nothing about your library is sent.
 
 > [!IMPORTANT]
@@ -80,6 +80,7 @@ Musely's library, playlists, artwork decoding, and playback remain **offline** w
 | `READ_EXTERNAL_STORAGE` | Android 8.0–12 (API 26–32) | Read local audio and video files on pre-Android 13 devices |
 | `WRITE_EXTERNAL_STORAGE` | Android 8.0–10 (API 26–29) | User-confirmed media file deletion on pre-Android 11 devices, and saving downloads on Android 8–9 (`maxSdkVersion="29"`) |
 | `INTERNET` | Android 8.0+ (API 26+) | Check `zahidhossin39/musely` GitHub Releases for updates; look up and download links you choose |
+| `REQUEST_INSTALL_PACKAGES` | Android 8.0+ (API 26+) | Launch Android's package installer for SHA-256-verified in-app Musely updates (one-time system toggle) |
 | `FOREGROUND_SERVICE` | Android 9+ (API 28+) | Run a foreground service for continuous background playback |
 | `FOREGROUND_SERVICE_MEDIA_PLAYBACK` | Android 14+ (API 34+) | Declare media-playback foreground service type for system controls |
 | `WAKE_LOCK` | Android 8.0+ (API 26+) | Prevent CPU sleep from interrupting audio playback |

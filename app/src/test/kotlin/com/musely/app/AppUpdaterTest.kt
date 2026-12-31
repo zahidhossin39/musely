@@ -63,6 +63,10 @@ class AppUpdaterTest {
                 {
                   "name": "Musely.apk",
                   "browser_download_url": "https://github.com/zahidhossin39/musely/releases/download/v1.2.0/Musely.apk"
+                },
+                {
+                  "name": "Musely.apk.sha256",
+                  "browser_download_url": "https://github.com/zahidhossin39/musely/releases/download/v1.2.0/Musely.apk.sha256"
                 }
               ]
             }
@@ -75,6 +79,10 @@ class AppUpdaterTest {
         assertEquals(
             "https://github.com/zahidhossin39/musely/releases/download/v1.2.0/Musely.apk",
             info.apkUrl,
+        )
+        assertEquals(
+            "https://github.com/zahidhossin39/musely/releases/download/v1.2.0/Musely.apk.sha256",
+            info.sha256Url,
         )
         assertEquals(
             "https://github.com/zahidhossin39/musely/releases/tag/v1.2.0",

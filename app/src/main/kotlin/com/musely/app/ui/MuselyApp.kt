@@ -55,6 +55,7 @@ import androidx.lifecycle.compose.LifecycleResumeEffect
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
+import com.musely.app.InAppUpdater
 import com.musely.app.MainViewModel
 import com.musely.app.Playlist
 import com.musely.app.Song
@@ -130,7 +131,11 @@ fun MuselyApp(vm: MainViewModel = viewModel()) {
         if (granted && (granted != prevAudio || videoGranted != prevVideo || partialVideoAccess != prevPartial)) {
             vm.loadLibrary()
         }
+        InAppUpdater.onAppResumed(context)
         onPauseOrDispose { }
+    }
+    LaunchedEffect(vm.installedVersion) {
+        InAppUpdater.cleanupStaleApks(context, vm.installedVersion)
     }
     DisposableEffect(lifecycleOwner, vm) {
         val observer = LifecycleEventObserver { _, event ->
@@ -182,6 +187,8 @@ private fun Player(
     val playlists by vm.playlists.collectAsStateWithLifecycle()
     val allVisibleTracks by vm.allVisibleTracks.collectAsStateWithLifecycle()
     val updateStatus by vm.updateStatus.collectAsStateWithLifecycle()
+    val installState by InAppUpdater.state.collectAsStateWithLifecycle()
+    val dismissedUpdateVersion by InAppUpdater.dismissedVersion.collectAsStateWithLifecycle()
     val downloads: DownloadsViewModel = viewModel()
     val hasActiveDownloads by downloads.hasActiveDownloads.collectAsStateWithLifecycle()
     val pendingIncoming by IncomingShare.pending.collectAsStateWithLifecycle()
@@ -324,6 +331,10 @@ private fun Player(
     BackHandler(enabled = !showPlayer && currentTabDetail != null) { closeCurrentDetail() }
     BackHandler(enabled = showPlayer) { showPlayer = false }
 
+    val showUpdateBanner = tab != MainTab.Settings &&
+        !showPlayer &&
+        !imeVisible &&
+        shouldShowUpdateBanner(updateStatus, installState, dismissedUpdateVersion)
     val badgedTabs = remember(updateStatus, hasActiveDownloads) {
         buildSet {
             if (updateStatus is UpdateStatus.Available) add(MainTab.Settings)
@@ -399,14 +410,32 @@ private fun Player(
                         )
                     }
                 }
-                // Fully qualified: inside the Column, the ColumnScope overload would otherwise win.
-                androidx.compose.animation.AnimatedVisibility(
-                    visible = hasSong && !showPlayer,
+                Column(
                     modifier = Modifier.align(Alignment.BottomCenter),
-                    enter = slideInVertically { it } + fadeIn(),
-                    exit = slideOutVertically { it } + fadeOut(),
+                    horizontalAlignment = Alignment.CenterHorizontally,
                 ) {
-                    MiniPlayer(vm, playback, onOpen = { showPlayer = true })
+                    AnimatedVisibility(
+                        visible = showUpdateBanner,
+                        enter = slideInVertically { it } + fadeIn(),
+                        exit = slideOutVertically { it } + fadeOut(),
+                    ) {
+                        UpdateBanner(
+                            status = updateStatus,
+                            installState = installState,
+                            onStartUpdate = { info -> InAppUpdater.startUpdate(context, info) },
+                            onCancel = InAppUpdater::cancel,
+                            onOpenPermissionSettings = { InAppUpdater.openInstallPermissionSettings(context) },
+                            onRetryInstall = { info, fileName -> InAppUpdater.retryInstall(context, info, fileName) },
+                            onDismiss = InAppUpdater::dismissBanner,
+                        )
+                    }
+                    AnimatedVisibility(
+                        visible = hasSong && !showPlayer,
+                        enter = slideInVertically { it } + fadeIn(),
+                        exit = slideOutVertically { it } + fadeOut(),
+                    ) {
+                        MiniPlayer(vm, playback, onOpen = { showPlayer = true })
+                    }
                 }
             }
             // The keyboard covers the bar anyway; dropping it keeps text fields above the keyboard.
