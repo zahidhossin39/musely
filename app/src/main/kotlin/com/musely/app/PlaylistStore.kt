@@ -236,6 +236,11 @@ class PlaylistStore private constructor(
         loadLocked()
     }
 
+    /** Atomically replaces the persisted library state (used by Backup Restore). */
+    fun replaceState(next: LibraryUserState) = synchronized(lock) {
+        saveLocked(next)
+    }
+
     fun createPlaylist(name: String): Playlist? = synchronized(lock) {
         val trimmed = name.trim()
         if (trimmed.isEmpty()) return null

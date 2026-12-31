@@ -407,6 +407,7 @@ private fun Player(
                             listState = settingsListState,
                             bottomInset = bottomInset,
                             onOpenSystemSettings = onOpenSettings,
+                            onMessage = showMessage,
                         )
                     }
                 }

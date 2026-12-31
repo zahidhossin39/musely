@@ -1,5 +1,7 @@
 package com.musely.app.ui
 
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.annotation.DrawableRes
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
@@ -25,6 +27,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -33,12 +36,17 @@ import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.musely.app.BackupIo
+import com.musely.app.BackupSettings
 import com.musely.app.InAppUpdater
 import com.musely.app.MainViewModel
 import com.musely.app.R
+import com.musely.app.SleepTimerController
+import com.musely.app.defaultBackupFileName
 import com.musely.app.download.DownloadFormat
 import com.musely.app.download.DownloadsViewModel
 import com.musely.app.download.VideoQuality
+import kotlinx.coroutines.launch
 
 private const val PROJECT_URL = "https://github.com/zahidhossin39/musely"
 private const val ISSUES_URL = "$PROJECT_URL/issues/new/choose"
@@ -53,6 +61,7 @@ internal fun SettingsScreen(
     listState: LazyListState,
     bottomInset: Dp,
     onOpenSystemSettings: () -> Unit,
+    onMessage: (String, String?, (() -> Unit)?) -> Unit,
 ) {
     val updateStatus by vm.updateStatus.collectAsStateWithLifecycle()
     val installState by InAppUpdater.state.collectAsStateWithLifecycle()
@@ -61,8 +70,51 @@ internal fun SettingsScreen(
     val videoQuality by downloads.videoQuality.collectAsStateWithLifecycle()
     val skipIntervalSeconds by rememberSkipIntervalSeconds()
     val context = LocalContext.current
+    val scope = rememberCoroutineScope()
     var showHiddenSheet by remember { mutableStateOf(false) }
     val openUrl: (String) -> Unit = { url -> vm.openUpdateUrl(url) }
+
+    val exportBackupLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.CreateDocument("application/json"),
+    ) { uri ->
+        if (uri == null) return@rememberLauncherForActivityResult
+        scope.launch {
+            SleepTimerController.init(context)
+            val backup = vm.buildBackup(
+                BackupSettings(
+                    skipIntervalSeconds = skipIntervalSeconds,
+                    sleepTimerFadeOut = SleepTimerController.state.value.fadeOutEnabled,
+                    defaultDownloadFormat = defaultFormat.name,
+                    videoQuality = videoQuality.name,
+                ),
+            )
+            BackupIo.exportToUri(context, uri, backup)
+                .onSuccess { onMessage("Backup saved", null, null) }
+                .onFailure { err ->
+                    onMessage(err.message ?: "Couldn't save backup", null, null)
+                }
+        }
+    }
+
+    val importBackupLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocument(),
+    ) { uri ->
+        if (uri == null) return@rememberLauncherForActivityResult
+        scope.launch {
+            BackupIo.importFromUri(context, uri)
+                .onSuccess { backup ->
+                    val summary = vm.restoreBackup(backup)
+                    SkipIntervalPrefs.setIntervalSeconds(backup.settings.skipIntervalSeconds, context)
+                    SleepTimerController.setFadeOutEnabled(backup.settings.sleepTimerFadeOut, context)
+                    downloads.setDefaultFormat(DownloadFormat.fromName(backup.settings.defaultDownloadFormat))
+                    downloads.setVideoQuality(VideoQuality.fromName(backup.settings.videoQuality))
+                    onMessage(summary.toMessage(), null, null)
+                }
+                .onFailure { err ->
+                    onMessage(err.message ?: "Couldn't restore backup", null, null)
+                }
+        }
+    }
 
     LazyColumn(
         state = listState,
@@ -144,6 +196,20 @@ internal fun SettingsScreen(
                     title = "Hidden songs & videos",
                     subtitle = hiddenSummary(hiddenSongs.size),
                     onClick = if (hiddenSongs.isNotEmpty()) { { showHiddenSheet = true } } else null,
+                )
+                SettingsDivider()
+                SettingsRow(
+                    iconRes = R.drawable.ic_download,
+                    title = "Backup library",
+                    subtitle = "Save playlists, stars & settings as a JSON file",
+                    onClick = { exportBackupLauncher.launch(defaultBackupFileName()) },
+                )
+                SettingsDivider()
+                SettingsRow(
+                    iconRes = R.drawable.ic_playlist_play,
+                    title = "Restore backup",
+                    subtitle = "Import playlists, stars & settings from JSON",
+                    onClick = { importBackupLauncher.launch(arrayOf("application/json", "text/plain", "*/*")) },
                 )
                 SettingsDivider()
                 SettingsRow(
