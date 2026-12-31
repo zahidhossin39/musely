@@ -7,6 +7,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [4.2.0] - 2026-12-31
+
+### Added
+- **In-app APK updater** (`InAppUpdater`, `UpdateBanner`, `UpdateComponents`): inspired by Cadence, downloads release APKs directly inside Musely with a live MB/percent progress bar, immediate stream cancellation, atomic `.part` writes, and verified cache reuse
+- **SHA-256 verification before installing**: parses the release's published `.sha256` asset (`UpdateInfo.sha256Url`), fails closed on mismatch or checksum fetch failure, and compares digests in constant time
+- **Floating Update Banner** stacked cleanly above the Mini Player on non-Settings tabs (dismissible with **Later**, stays visible during active downloads/verification)
+- **Auto-resume after install permission**: opens Android's package installer automatically on `ON_RESUME` once the user enables *"Allow from this source"*
+- **Scoped `FileProvider`** (`res/xml/file_paths.xml`, `cache/updates/` only), automatic stale APK cleanup on startup, and an optional **Open in browser** fallback in Settings
+- **Persistent release keystore signing** configured in GitHub Actions so future in-app updates share the same signature
+- Unit tests (`InAppUpdaterTest` + `AppUpdaterTest` SHA-256 asset check; 170 tests passing across 25 suites)
+
+### Changed
+- Bumped default `versionCode` to `9` and `versionName` to `4.2.0` in `app/build.gradle.kts`
+- Added `REQUEST_INSTALL_PACKAGES` permission and updated `README.md` and `SECURITY.md` to document in-app updates and checksum verification
+
 ## [4.1.0] - 2026-12-31
 
 ### Added
