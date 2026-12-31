@@ -8,6 +8,7 @@ import android.net.Uri
 import android.os.Build
 import android.provider.MediaStore
 import androidx.core.content.ContextCompat
+import java.util.Locale
 
 data class Song(
     val id: Long,
@@ -25,9 +26,9 @@ data class Song(
 
     /** Lower-cased text that search matches against. */
     val searchKey: String = if (isVideo) {
-        "$title\n$artist\n$album\nvideo".lowercase()
+        "$title\n$artist\n$album\nvideo".lowercase(Locale.ROOT)
     } else {
-        "$title\n$artist\n$album".lowercase()
+        "$title\n$artist\n$album".lowercase(Locale.ROOT)
     }
 }
 
@@ -221,9 +222,11 @@ fun List<Song>.toArtists(): List<Artist> =
         .map { (name, s) -> Artist(name, s.size) }
         .sortedBy { it.name.lowercase() }
 
+private val SEARCH_WHITESPACE = Regex("\\s+")
+
 /** Every whitespace-separated word of [query] must appear in the title, artist or album. */
 fun List<Song>.search(query: String): List<Song> {
-    val words = query.lowercase().split(' ').filter { it.isNotEmpty() }
+    val words = query.trim().lowercase(Locale.ROOT).split(SEARCH_WHITESPACE).filter { it.isNotEmpty() }
     if (words.isEmpty()) return this
     return filter { song -> words.all { it in song.searchKey } }
 }
